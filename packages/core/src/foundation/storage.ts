@@ -14,7 +14,6 @@ export type NimiStorageMode = "guest" | "nimi-pc";
 export interface NimiStorageStatusSnapshot {
     readonly mode: NimiStorageMode;
     readonly viewKey: string | null;
-    readonly pendingGuestDraftCount: number;
 }
 
 export interface INimiManagedStorage extends IStorage {
@@ -22,10 +21,6 @@ export interface INimiManagedStorage extends IStorage {
     getStatus(): NimiStorageStatusSnapshot;
     subscribeStatus(listener: (status: NimiStorageStatusSnapshot) => void): () => void;
     connectNimiStorage(): Promise<boolean>;
-    refreshPendingGuestDrafts(): Promise<number>;
-    importGuestDraftsToNimiPC(): Promise<{ imported: number }>;
-    dismissGuestDraftImport(): void;
-    discardGuestDrafts(): Promise<void>;
 }
 
 export function isNimiManagedStorage(storage: IStorage | undefined): storage is INimiManagedStorage {

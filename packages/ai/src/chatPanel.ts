@@ -52,7 +52,6 @@ import {
     CAD_ASSISTANT_SLOT_ID,
     isNimiConnectionRequiredError,
     isNimiConnectionRequiredResult,
-    openCadModelCenter,
     requireCadRuntimeOrSync,
     subscribeCadRuntimeLifecycle,
 } from "./nimiRuntime";
@@ -877,12 +876,6 @@ export class ChatPanel extends HTMLElement {
     private createSettingsForm(): HTMLElement {
         const pillHolder = div({ className: style.settingsPillRow });
         pillHolder.innerHTML = '<nimi-model-pill slot-id="cad_assistant"></nimi-model-pill>';
-        const openCenterButton = button({
-            className: style.openCenterButton,
-            type: "button",
-            textContent: new Localize("ai.nimi.openCenter"),
-            onclick: () => openCadModelCenter(),
-        });
         return form(
             {
                 style: "display: contents",
@@ -893,11 +886,7 @@ export class ChatPanel extends HTMLElement {
             },
             div(
                 { className: style.settingsBody },
-                this.settingsField(
-                    new Localize("ai.nimi.modelLabel"),
-                    div({ className: style.nimiSettingsCard }, pillHolder, openCenterButton),
-                ),
-                div({ className: style.settingsHint, textContent: new Localize("ai.nimi.managedHint") }),
+                this.settingsField(new Localize("ai.model"), pillHolder),
                 this.settingsField(new Localize("ai.reasoningEffort"), this.effortSelect),
                 div({ className: style.settingsHint, textContent: new Localize("ai.reasoningEffortHint") }),
                 this.settingsField(new Localize("ai.contextWindow"), this.contextWindowSelect),

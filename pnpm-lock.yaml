@@ -5,6 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  '@nimiplatform/sdk': file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
   '@nimiplatform/app-shell': file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz
   '@nimiplatform/app-tools': file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz
 
@@ -16,8 +17,8 @@ importers:
         specifier: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz
         version: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz
       '@nimiplatform/sdk':
-        specifier: ^0.26.0
-        version: 0.26.0
+        specifier: file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
+        version: file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
       '@types/jszip':
         specifier: ^3.4.1
         version: 3.4.1
@@ -77,8 +78,8 @@ importers:
         specifier: file:../../../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz
         version: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz
       '@nimiplatform/sdk':
-        specifier: ^0.26.0
-        version: 0.26.0
+        specifier: file:../../../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
+        version: file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
       marked:
         specifier: ^18.0.12
         version: 18.4.2
@@ -152,8 +153,8 @@ importers:
         specifier: file:../../../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz
         version: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz
       '@nimiplatform/sdk':
-        specifier: ^0.26.0
-        version: 0.26.0
+        specifier: file:../../../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
+        version: file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
     devDependencies:
       '@chili3d/core':
         specifier: '*'
@@ -581,7 +582,7 @@ packages:
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
 
   '@nimiplatform/app-shell@file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz':
-    resolution: {integrity: sha512-IOEhEEjbeT3kwW47SmJtTewtRlJ+cG7HpGn9yTueELhqbEaj2nP5f9ByU6cFhF9a63AP1FDEFqpoqMtPybSTzw==, tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz}
+    resolution: {integrity: sha512-lXrIQHNNsakX8YtG6nBEAmTNr3kEHdnaCcc/bfrOocaacb64Elrqe8vX92DhnvfA5q367jXOLsNmpl28z5ws0Q==, tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz}
     version: 0.26.0
     peerDependencies:
       '@capacitor/app': ^8.0.0
@@ -596,7 +597,7 @@ packages:
         optional: true
 
   '@nimiplatform/app-tools@file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz':
-    resolution: {integrity: sha512-dqHk8GQr/9WMxE1oP4nmhhuSt7b8daZprazgjV0iOq1Jh9WpoLBl6Xvd/nqqwubStqakAKB3G6zkWJNs1fIHZw==, tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz}
+    resolution: {integrity: sha512-g3umShifLcVHfC9HkZgVr+mecN98YuizltKqvrtLAFA+6xOLazK3WQxI4blTPliLtOg0JbfMqYX8N4ttjF4BZQ==, tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz}
     version: 0.17.0
     engines: {node: '>=24.24.0 <25.0.0'}
     hasBin: true
@@ -611,8 +612,9 @@ packages:
     engines: {node: '>=24.0.0', pnpm: '>=10.0.0'}
     hasBin: true
 
-  '@nimiplatform/sdk@0.26.0':
-    resolution: {integrity: sha512-Hmy/rRDmF0tj25SG815sWMAiKGsCr721vhQ49GPX4CoI/TtQPH5lXK5SDgGNof1WHkTyTbiDyDgXs1649xCiNw==}
+  '@nimiplatform/sdk@file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz':
+    resolution: {integrity: sha512-Morg7SkF0IYTURH+IIj/zmcAcEEe1bEXwrnrevFUBDBWYP9ZYkOn8CYTeWXRfD5fCoEGn085yuYONweKXQxXUQ==, tarball: file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz}
+    version: 0.26.0
     peerDependencies:
       '@grpc/grpc-js': ^1.14.4
     peerDependenciesMeta:
@@ -1942,7 +1944,7 @@ snapshots:
 
   '@nimiplatform/app-shell@file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz':
     dependencies:
-      '@nimiplatform/sdk': 0.26.0
+      '@nimiplatform/sdk': file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
     transitivePeerDependencies:
       - '@grpc/grpc-js'
 
@@ -1959,7 +1961,7 @@ snapshots:
       typescript: 5.9.3
       yaml: 2.9.1
 
-  '@nimiplatform/sdk@0.26.0':
+  '@nimiplatform/sdk@file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz':
     dependencies:
       '@protobuf-ts/runtime': 2.11.1
 

@@ -4,11 +4,13 @@
 import {
     getNimiShell,
     isNimiConnectionRequiredResult,
+    isNimiSlotReady,
     NIMI_CONNECTION_REQUIRED_REASON_CODE,
     type NimiAppScope,
     type NimiRequireRuntimeBlockedResult,
     type NimiRequireRuntimeOptions,
     type NimiRequireRuntimeResult,
+    type NimiScopeChangeReason,
     type NimiShellElement,
     requireNimiRuntime,
     waitForNimiShell,
@@ -19,6 +21,11 @@ export const CAD_ASSISTANT_SLOT_ID = "cad_assistant" as const;
 export type CadRequireRuntimeFn = (
     options?: NimiRequireRuntimeOptions,
 ) => NimiRequireRuntimeResult | Promise<NimiRequireRuntimeResult>;
+
+export interface CadScopeDisconnectInfo {
+    readonly retained: boolean;
+    readonly reason?: NimiScopeChangeReason;
+}
 
 let requireRuntimeOverride: CadRequireRuntimeFn | null = null;
 let shellOverride: NimiShellElement | null | undefined;
@@ -41,6 +48,11 @@ export function getPassiveCadScope(): NimiAppScope | null {
     return getCadNimiShell()?.scope ?? null;
 }
 
+export function isCadSlotReady(shell: NimiShellElement | null = getCadNimiShell()): boolean {
+    if (!shell || typeof shell.getSlotState !== "function") return false;
+    return isNimiSlotReady(shell.getSlotState(CAD_ASSISTANT_SLOT_ID));
+}
+
 function buildCadRequireOptions(options: {
     feature?: string;
     silent?: boolean;
@@ -54,8 +66,9 @@ function buildCadRequireOptions(options: {
 }
 
 /**
- * Resolves the Nimi Runtime guard synchronously when `<nimi-shell>` is already upgraded
- * (or a synchronous test override is installed); returns a Promise otherwise.
+ * Resolves the Nimi Runtime guard synchronously when `<nimi-shell>` is already ready
+ * and the `cad_assistant` slot is ready (or a synchronous test override is installed);
+ * otherwise delegates to `requireNimiRuntime` so `<nimi-shell>` refreshes slot state cleanly.
  */
 export function requireCadRuntimeOrSync(
     options: { feature?: string; silent?: boolean } = {},
@@ -65,7 +78,12 @@ export function requireCadRuntimeOrSync(
         return requireRuntimeOverride(req);
     }
     const shell = getCadNimiShell();
-    if (shell && typeof shell.requireRuntime === "function") {
+    if (
+        shell
+        && shell.ready
+        && typeof shell.requireRuntime === "function"
+        && (!shell.scope?.features?.modelSettings || isCadSlotReady(shell))
+    ) {
         return shell.requireRuntime(req);
     }
     return requireNimiRuntime(req);
@@ -75,14 +93,6 @@ export async function requireCadRuntime(
     options: { feature?: string; silent?: boolean } = {},
 ): Promise<NimiRequireRuntimeResult> {
     return await requireCadRuntimeOrSync(options);
-}
-
-export function openCadModelCenter(): void {
-    const shell = getCadNimiShell();
-    shell?.openCenter({
-        section: "models",
-        slotId: CAD_ASSISTANT_SLOT_ID,
-    });
 }
 
 export class NimiConnectionRequiredError extends Error {
@@ -102,27 +112,54 @@ export function isNimiConnectionRequiredError(error: unknown): error is NimiConn
     return (error as { code?: unknown }).code === NIMI_CONNECTION_REQUIRED_REASON_CODE;
 }
 
-export { isNimiConnectionRequiredResult };
+export { isNimiConnectionRequiredResult, isNimiSlotReady };
 
 /**
  * Passively subscribes to `<nimi-shell>` disconnect/revocation events without ever
  * triggering login or opening Nimi Center on startup.
  */
 export function subscribeCadRuntimeLifecycle(handlers: {
-    onRevokedOrDisconnected: () => void;
+    onRevokedOrDisconnected: (info: CadScopeDisconnectInfo) => void;
 }): () => void {
     let disposed = false;
     let attachedShell: NimiShellElement | null = null;
 
     const handleScopeChange = (ev: Event) => {
-        const detail = (ev as CustomEvent<{ scope: NimiAppScope | null }>).detail;
+        const detail = (
+            ev as CustomEvent<{
+                scope: NimiAppScope | null;
+                viewKey?: string | null;
+                retained?: boolean;
+                reason?: NimiScopeChangeReason;
+            }>
+        ).detail;
         if (!detail?.scope) {
-            handlers.onRevokedOrDisconnected();
+            const explicitClear =
+                detail?.retained === false
+                || (detail?.retained !== true
+                    && (detail?.reason === "signed-out"
+                        || detail?.reason === "revoked"
+                        || detail?.reason === "manual-disconnect"));
+            handlers.onRevokedOrDisconnected({
+                retained: !explicitClear,
+                reason: detail?.reason,
+            });
         }
     };
 
     const handleRevoked = () => {
-        handlers.onRevokedOrDisconnected();
+        handlers.onRevokedOrDisconnected({ retained: false, reason: "revoked" });
+    };
+
+    const handleDisconnected = (ev: Event) => {
+        const detail = (ev as CustomEvent<{ manual?: boolean; retained?: boolean }>).detail;
+        const explicitClear =
+            detail?.retained === false
+            || (detail?.retained !== true && detail?.manual === true);
+        handlers.onRevokedOrDisconnected({
+            retained: !explicitClear,
+            reason: explicitClear ? "manual-disconnect" : "transient-disconnect",
+        });
     };
 
     const attach = (shell: NimiShellElement | null) => {
@@ -130,7 +167,7 @@ export function subscribeCadRuntimeLifecycle(handlers: {
         attachedShell = shell;
         shell.addEventListener("nimi:scope-change", handleScopeChange);
         shell.addEventListener("nimi:revoked", handleRevoked);
-        shell.addEventListener("nimi:disconnected", handleRevoked);
+        shell.addEventListener("nimi:disconnected", handleDisconnected);
     };
 
     const immediate = getCadNimiShell();
@@ -147,7 +184,7 @@ export function subscribeCadRuntimeLifecycle(handlers: {
         if (attachedShell) {
             attachedShell.removeEventListener("nimi:scope-change", handleScopeChange);
             attachedShell.removeEventListener("nimi:revoked", handleRevoked);
-            attachedShell.removeEventListener("nimi:disconnected", handleRevoked);
+            attachedShell.removeEventListener("nimi:disconnected", handleDisconnected);
             attachedShell = null;
         }
     };

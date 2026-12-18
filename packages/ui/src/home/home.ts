@@ -4,11 +4,9 @@
 import {
     CAMERA_FLY_DURATION,
     Constants,
-    errorText,
     I18n,
     type I18nKeys,
     type IApplication,
-    type INimiManagedStorage,
     isNimiManagedStorage,
     Localize,
     ObservableCollection,
@@ -247,100 +245,10 @@ export class Home extends HTMLElement {
     }
 
     private buildRecentChildren(documents: ObservableCollection<RecentDocumentDTO>): (HTMLElement | string)[] {
-        const items: (HTMLElement | string)[] = [
+        return [
             div({ className: style.sectionTitle, textContent: new Localize("home.recent") }),
+            this.documentCollection(documents),
         ];
-        if (isNimiManagedStorage(this.app.storage)) {
-            items.push(this.storageBar(this.app.storage));
-            const banner = this.guestImportBanner(this.app.storage);
-            if (banner) items.push(banner);
-        }
-        items.push(this.documentCollection(documents));
-        return items;
-    }
-
-    private storageBar(storage: INimiManagedStorage): HTMLElement {
-        const status = storage.getStatus();
-        const isNimi = status.mode === "nimi-pc";
-        return div(
-            { className: style.storageBar },
-            span({
-                className: isNimi ? `${style.storageLabel} ${style.storageLabelNimi}` : style.storageLabel,
-                textContent: new Localize(isNimi ? "home.storage.nimiBadge" : "home.storage.guestBadge"),
-            }),
-            ...(!isNimi
-                ? [
-                      button({
-                          className: style.storageActionButton,
-                          type: "button",
-                          textContent: new Localize("home.storage.connectButton"),
-                          onclick: () => {
-                              void storage.connectNimiStorage();
-                          },
-                      }),
-                  ]
-                : []),
-        );
-    }
-
-    private guestImportBanner(storage: INimiManagedStorage): HTMLElement | null {
-        const status = storage.getStatus();
-        if (status.mode !== "nimi-pc" || status.pendingGuestDraftCount <= 0) return null;
-        return div(
-            { className: style.guestImportBanner },
-            div({
-                className: style.guestImportTitle,
-                textContent: new Localize("home.storage.guestImportTitle"),
-            }),
-            div({
-                className: style.guestImportBody,
-                textContent: I18n.translate(
-                    "home.storage.guestImportBody{0}",
-                    String(status.pendingGuestDraftCount),
-                ),
-            }),
-            div(
-                { className: style.guestImportActions },
-                button({
-                    className: style.storageActionButton,
-                    type: "button",
-                    textContent: new Localize("home.storage.importNow"),
-                    onclick: async () => {
-                        try {
-                            const result = await storage.importGuestDraftsToNimiPC();
-                            PubSub.default.pub(
-                                "showToast",
-                                "toast.storage.imported{0}",
-                                String(result.imported),
-                            );
-                            await this.refreshRecentSection();
-                        } catch (error) {
-                            PubSub.default.pub(
-                                "displayError",
-                                I18n.translate("toast.document.saveFailed{0}", errorText(error)),
-                            );
-                        }
-                    },
-                }),
-                button({
-                    className: style.storageSecondaryButton,
-                    type: "button",
-                    textContent: new Localize("home.storage.keepSeparate"),
-                    onclick: () => {
-                        storage.dismissGuestDraftImport();
-                    },
-                }),
-                button({
-                    className: style.storageSecondaryButton,
-                    type: "button",
-                    textContent: new Localize("home.storage.discardGuest"),
-                    onclick: async () => {
-                        await storage.discardGuestDrafts();
-                        await this.refreshRecentSection();
-                    },
-                }),
-            ),
-        );
     }
 
     private rightSection(documents: ObservableCollection<RecentDocumentDTO>, videoData: VideoData) {

@@ -1,15 +1,7 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import {
-    command,
-    errorText,
-    I18n,
-    type I18nKeys,
-    type IDocument,
-    isNimiManagedStorage,
-    PubSub,
-} from "@chili3d/core";
+import { command, errorText, I18n, type I18nKeys, type IDocument, PubSub } from "@chili3d/core";
 import { DocumentTaskCommand } from "./documentTaskCommand";
 
 @command({
@@ -24,8 +16,6 @@ export class SaveDocument extends DocumentTaskCommand {
     protected readonly message: I18nKeys = "command.doc.save";
 
     protected async run(document: IDocument): Promise<void> {
-        const storage = document.application.storage;
-        const modeBefore = isNimiManagedStorage(storage) ? storage.getStatus().mode : undefined;
         try {
             await document.save();
         } catch (error) {
@@ -35,12 +25,6 @@ export class SaveDocument extends DocumentTaskCommand {
             );
             return;
         }
-        if (modeBefore === "nimi-pc") {
-            PubSub.default.pub("showToast", "toast.document.savedNimi");
-        } else if (modeBefore === "guest") {
-            PubSub.default.pub("showToast", "toast.document.savedGuest");
-        } else {
-            PubSub.default.pub("showToast", "toast.document.saved");
-        }
+        PubSub.default.pub("showToast", "toast.document.saved");
     }
 }

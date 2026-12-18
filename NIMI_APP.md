@@ -5,8 +5,8 @@ Chili3D is a browser-native parametric 3D CAD studio for Nimi Desktop and Hosted
 ## First steps
 
 1. Click **New** on the Chili3D Home screen to open a fresh 3D CAD document, or click **Open** to import an existing `.cd`, `.step`, `.iges`, `.brep`, or `.stl` file.
-2. Start sketching, modeling solids, editing parameters, and exporting files immediately—even in Guest Draft mode before connecting your Nimi PC.
-3. To generate or modify 3D geometry with natural language, ask the **AI CAD Copilot** in the docked right-hand panel (for example, describe a phone stand, enclosure box, or mounting bracket with bolt holes). Invoking AI or clicking **Connect Nimi PC Storage** opens Nimi Center so you can sign in and select your model.
+2. Start sketching, modeling solids, editing parameters, and exporting files immediately—even before connecting your Nimi PC.
+3. To generate or modify 3D geometry with natural language, ask the **AI CAD Copilot** in the right-hand panel (for example, describe a phone stand, enclosure box, or mounting bracket with bolt holes). Invoking AI prompts Nimi Center on demand so you can sign in and select your model.
 
 ## Models and configuration
 
@@ -16,10 +16,10 @@ All AI model routing, local/cloud provider choices, and credentials are owned by
 
 ## Data handling and storage
 
-- **Guest Draft mode (before connecting Nimi):** Saved documents stay inside an isolated browser IndexedDB database (`chili3d-guest`) and are **not** synced to your Nimi PC. You can export `.cd` documents or CAD meshes locally at any time.
+- **Local mode (before connecting Nimi):** Saved documents stay inside an isolated browser IndexedDB database (`chili3d-guest`) and are **not** synced to your Nimi PC. You can export `.cd` documents or CAD meshes locally at any time.
 - **Connected Nimi PC mode:** Saving a document stores the full serialized CAD document in your Nimi PC Runtime managed storage (`assets`) and maintains a lightweight recents index in Runtime JSON storage.
-- **Explicit guest-to-account import:** When connecting a Nimi account while non-empty guest drafts exist, Chili3D prompts you once to explicitly **Import to Nimi PC** or **Keep Local / Dismiss**—guest drafts and authenticated Nimi PC projects are never silently merged.
-- **Sign-out, revocation, or account switch:** Active AI generations are aborted immediately and in-memory authenticated caches are cleared.
+- **Strict partition isolation:** Local browser projects and authenticated Nimi PC projects are never silently merged. Use **Save to File** / **Open** (`.cd`) whenever you want to copy a project explicitly between local files and Nimi PC.
+- **Transient disconnect vs sign-out:** A transient connection drop aborts in-flight AI streams without wiping your open 3D CAD document or local projects. Explicit sign-out, revocation, or account switch immediately clears private in-memory Nimi PC recents caches.
 
 ## Known limitations
 

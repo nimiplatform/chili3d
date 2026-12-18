@@ -3,11 +3,12 @@
 
 import { Constants, type IStorage } from "@chili3d/core";
 import type { NimiAppScope, NimiShellElement } from "@nimiplatform/app-shell";
+import { isNimiStorageNotFoundError } from "@nimiplatform/sdk/app";
 import { rs } from "@rstest/core";
 import {
     documentAssetPath,
     GUEST_DB_NAME,
-    isNotFoundError,
+    isExplicitScopeClear,
     NIMI_RECENTS_JSON_PATH,
     NimiHybridStorage,
     normalizeJsonPayload,
@@ -148,12 +149,27 @@ function createMockRuntimeScope(viewKey = "view-a") {
 }
 
 describe("NimiHybridStorage", () => {
-    test("detects live Nimi Runtime hyphenated BridgeError not-found without status property", () => {
+    test("uses official isNimiStorageNotFoundError predicate across BridgeError, SDK, and gRPC shapes", () => {
         const liveBridgeError = { name: "BridgeError", code: "not-found", message: "not-found" };
-        expect(isNotFoundError(liveBridgeError)).toBe(true);
-        expect(isNotFoundError({ status: 404 })).toBe(true);
-        expect(isNotFoundError({ code: "ENOENT", message: "missing" })).toBe(true);
-        expect(isNotFoundError({ code: "PERMISSION_DENIED", message: "forbidden" })).toBe(false);
+        expect(isNimiStorageNotFoundError(liveBridgeError)).toBe(true);
+        expect(isNimiStorageNotFoundError({ reasonCode: "APP_STORAGE_ENTRY_NOT_FOUND" })).toBe(true);
+        expect(isNimiStorageNotFoundError({ grpcCode: 5 })).toBe(true);
+        expect(isNimiStorageNotFoundError({ code: "PERMISSION_DENIED", message: "forbidden" })).toBe(false);
+    });
+
+    test("classifies transient vs explicit scope clears from retained/reason detail", () => {
+        expect(
+            isExplicitScopeClear({ scope: null, viewKey: "v1", retained: true, reason: "transient-disconnect" }),
+        ).toBe(false);
+        expect(isExplicitScopeClear({ scope: null, reason: "transient-disconnect" })).toBe(false);
+        expect(isExplicitScopeClear({ scope: null })).toBe(false);
+        expect(
+            isExplicitScopeClear({ scope: null, viewKey: null, retained: false, reason: "signed-out" }),
+        ).toBe(true);
+        expect(isExplicitScopeClear({ scope: null, viewKey: null, retained: false, reason: "revoked" })).toBe(
+            true,
+        );
+        expect(isExplicitScopeClear({ scope: null, reason: "manual-disconnect" })).toBe(true);
     });
 
     test("normalizes JSON payloads stripping undefined optional properties and serializing Dates", () => {
@@ -181,23 +197,47 @@ describe("NimiHybridStorage", () => {
         });
 
         expect(requireSpy).not.toHaveBeenCalled();
-        expect(storage.getStatus().mode).toBe("guest");
+        expect(storage.getStatus()).toEqual({ mode: "guest", viewKey: null });
 
-        await storage.put(Constants.DBName, Constants.DocumentTable, "d1", { id: "d1", name: "Guest Box" });
+        await storage.put(Constants.DBName, Constants.DocumentTable, "d1", { id: "d1", name: "Local Box" });
         await storage.put(Constants.DBName, Constants.RecentTable, "d1", {
             id: "d1",
-            name: "Guest Box",
+            name: "Local Box",
             date: 1000,
         });
 
         expect(await guest.get(GUEST_DB_NAME, Constants.DocumentTable, "d1")).toEqual({
             id: "d1",
-            name: "Guest Box",
+            name: "Local Box",
         });
         expect(await storage.page(Constants.DBName, Constants.RecentTable, 0)).toHaveLength(1);
     });
 
-    test("handles missing Nimi PC recents/documents via BridgeError not-found and writes assets + normalized JSON", async () => {
+    test("connectNimiStorage gates via requireNimiRuntime and returns false quietly on connection-required", async () => {
+        const guest = createMemoryStorage();
+        const requireSpy = rs.fn(async () => ({
+            ok: false as const,
+            reason: "disconnected" as const,
+            reasonCode: "NIMI_CONNECTION_REQUIRED" as const,
+            prompted: true,
+        }));
+        const storage = new NimiHybridStorage({
+            guestStorage: guest,
+            requireRuntime: requireSpy,
+            getShell: () => null,
+            autoAttachShell: false,
+        });
+
+        const connected = await storage.connectNimiStorage();
+        expect(connected).toBe(false);
+        expect(requireSpy).toHaveBeenCalledWith({
+            feature: "Nimi PC Storage",
+            action: "storage",
+        });
+        expect(storage.getStatus().mode).toBe("guest");
+    });
+
+    test("handles missing Nimi PC recents/documents via isNimiStorageNotFoundError and writes assets + normalized JSON", async () => {
         const guest = createMemoryStorage();
         const { scope, assetStore, writeJsonSpy } = createMockRuntimeScope("view-a");
         const storage = new NimiHybridStorage({
@@ -210,6 +250,7 @@ describe("NimiHybridStorage", () => {
         // Fresh Nimi PC partition throws BridgeError('not-found') -> returns empty/undefined cleanly.
         expect(await storage.page(Constants.DBName, Constants.RecentTable, 0)).toEqual([]);
         expect(await storage.get(Constants.DBName, Constants.DocumentTable, "missing")).toBeUndefined();
+        expect(await storage.delete(Constants.DBName, Constants.DocumentTable, "missing")).toBe(true);
 
         // Write a CAD document + recent entry with thumbnail.
         await storage.put(Constants.DBName, Constants.DocumentTable, "cad-1", {
@@ -255,46 +296,87 @@ describe("NimiHybridStorage", () => {
         expect(await guest.page(GUEST_DB_NAME, Constants.RecentTable, 0)).toEqual([]);
     });
 
-    test("isolates guest drafts on connect and imports only after explicit user action", async () => {
+    test("preserves local projects and retained recents on transient nimi:scope-change without auto-merging guest data", async () => {
         const guest = createMemoryStorage();
-        const { scope, assetStore } = createMockRuntimeScope("view-a");
+        await guest.createDBIfNeeded(GUEST_DB_NAME, [Constants.DocumentTable, Constants.RecentTable]);
+        await guest.put(GUEST_DB_NAME, Constants.DocumentTable, "local-1", {
+            id: "local-1",
+            name: "Local Bracket",
+        });
+        await guest.put(GUEST_DB_NAME, Constants.RecentTable, "local-1", {
+            id: "local-1",
+            name: "Local Bracket",
+            date: 1000,
+        });
+
+        const accountA = createMockRuntimeScope("view-account-a");
+        const fakeShell = Object.assign(new EventTarget(), {
+            scope: accountA.scope,
+        }) as unknown as NimiShellElement;
+
         const storage = new NimiHybridStorage({
             guestStorage: guest,
-            getShell: () => null,
-            autoAttachShell: false,
+            getShell: () => fakeShell,
         });
 
-        // Create a guest draft while disconnected.
-        await storage.put(Constants.DBName, Constants.DocumentTable, "guest-1", {
-            id: "guest-1",
-            name: "Bracket Draft",
+        await storage.put(Constants.DBName, Constants.RecentTable, "doc-a", {
+            id: "doc-a",
+            name: "Account A Model",
+            date: 5000,
+            image: "data:image/png;base64,BBBB",
         });
-        await storage.put(Constants.DBName, Constants.RecentTable, "guest-1", {
-            id: "guest-1",
-            name: "Bracket Draft",
-            date: 1234,
+        expect(accountA.assetStore.has(documentAssetPath("local-1"))).toBe(false);
+
+        const statusSpy = rs.fn();
+        storage.subscribeStatus(statusSpy);
+
+        // Transient disconnect: abort old scope signal + dispatch retained scope-change.
+        accountA.controller.abort();
+        fakeShell.dispatchEvent(
+            new CustomEvent("nimi:scope-change", {
+                detail: {
+                    scope: null,
+                    viewKey: "view-account-a",
+                    retained: true,
+                    reason: "transient-disconnect",
+                },
+            }),
+        );
+        fakeShell.dispatchEvent(
+            new CustomEvent("nimi:disconnected", {
+                detail: { manual: false, retained: true },
+            }),
+        );
+
+        // Must NOT emit destructive UI reset or wipe retained recents cache or local guest projects!
+        expect(statusSpy).not.toHaveBeenCalled();
+        expect(await storage.page(Constants.DBName, Constants.RecentTable, 0)).toEqual([
+            {
+                id: "doc-a",
+                name: "Account A Model",
+                date: 5000,
+                image: "data:image/png;base64,BBBB",
+            },
+        ]);
+        expect(await guest.get(GUEST_DB_NAME, Constants.DocumentTable, "local-1")).toEqual({
+            id: "local-1",
+            name: "Local Bracket",
         });
-
-        // Connect to Nimi PC: must NOT silently merge guest drafts!
-        storage.applyScope(scope);
-        const pending = await storage.refreshPendingGuestDrafts();
-        expect(pending).toBe(1);
-        expect(storage.getStatus().pendingGuestDraftCount).toBe(1);
-        expect(assetStore.has(documentAssetPath("guest-1"))).toBe(false);
-        expect(await storage.page(Constants.DBName, Constants.RecentTable, 0)).toEqual([]);
-
-        // User explicitly confirms import.
-        const imported = await storage.importGuestDraftsToNimiPC();
-        expect(imported).toEqual({ imported: 1 });
-        expect(storage.getStatus().pendingGuestDraftCount).toBe(0);
-        expect(assetStore.has(documentAssetPath("guest-1"))).toBe(true);
-        expect(await storage.page(Constants.DBName, Constants.RecentTable, 0)).toHaveLength(1);
-        // Guest draft removed from guest store after confirmed import.
-        expect(await guest.page(GUEST_DB_NAME, Constants.RecentTable, 0)).toEqual([]);
     });
 
-    test("clears cached authenticated data immediately on revocation, sign-out, or account switch", async () => {
+    test("clears private Nimi PC recents cache only on explicit sign-out, revocation, or account switch while keeping local projects", async () => {
         const guest = createMemoryStorage();
+        await guest.createDBIfNeeded(GUEST_DB_NAME, [Constants.DocumentTable, Constants.RecentTable]);
+        await guest.put(GUEST_DB_NAME, Constants.DocumentTable, "local-1", {
+            id: "local-1",
+            name: "Local Bracket",
+        });
+        await guest.put(GUEST_DB_NAME, Constants.RecentTable, "local-1", {
+            id: "local-1",
+            name: "Local Bracket",
+            date: 1000,
+        });
+
         const accountA = createMockRuntimeScope("view-account-a");
         const accountB = createMockRuntimeScope("view-account-b");
 
@@ -317,14 +399,48 @@ describe("NimiHybridStorage", () => {
         // Switch to account B -> account A's cached recents MUST NOT appear!
         fakeShell.dispatchEvent(
             new CustomEvent("nimi:scope-change", {
-                detail: { scope: accountB.scope, viewKey: "view-account-b" },
+                detail: {
+                    scope: accountB.scope,
+                    viewKey: "view-account-b",
+                    retained: false,
+                    reason: "session-changed",
+                },
             }),
         );
         expect(await storage.page(Constants.DBName, Constants.RecentTable, 0)).toEqual([]);
 
-        // Revoke -> drops back to guest partition with empty guest storage.
+        // Explicit sign-out -> clears private Nimi PC cache and restores local guest partition untouched.
+        fakeShell.dispatchEvent(
+            new CustomEvent("nimi:scope-change", {
+                detail: {
+                    scope: null,
+                    viewKey: null,
+                    retained: false,
+                    reason: "signed-out",
+                },
+            }),
+        );
+        expect(storage.getStatus()).toEqual({ mode: "guest", viewKey: null });
+        const localRecents = await storage.page(Constants.DBName, Constants.RecentTable, 0);
+        expect(localRecents.map((item) => item.id)).toEqual(["local-1"]);
+
+        // Reconnect and revoke -> drops private Nimi PC cache immediately.
+        fakeShell.dispatchEvent(
+            new CustomEvent("nimi:scope-change", {
+                detail: {
+                    scope: accountA.scope,
+                    viewKey: "view-account-a",
+                    retained: false,
+                    reason: "connected",
+                },
+            }),
+        );
+        expect((await storage.page(Constants.DBName, Constants.RecentTable, 0))[0]?.id).toBe("doc-a");
+
         fakeShell.dispatchEvent(new CustomEvent("nimi:revoked", { detail: { reasonCode: "REVOKED" } }));
-        expect(storage.getStatus().mode).toBe("guest");
-        expect(await storage.page(Constants.DBName, Constants.RecentTable, 0)).toEqual([]);
+        expect(storage.getStatus()).toEqual({ mode: "guest", viewKey: null });
+        expect((await storage.page(Constants.DBName, Constants.RecentTable, 0)).map((item) => item.id)).toEqual(
+            ["local-1"],
+        );
     });
 });

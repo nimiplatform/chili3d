@@ -138,9 +138,7 @@ rs.mock("../src/chatPanel.module.css", () => ({
     modelPillRow: "modelPillRow",
     starterList: "starterList",
     starterChip: "starterChip",
-    nimiSettingsCard: "nimiSettingsCard",
     settingsPillRow: "settingsPillRow",
-    openCenterButton: "openCenterButton",
 }));
 
 const mockTestScope = {

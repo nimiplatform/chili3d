@@ -1091,29 +1091,7 @@
     border-color: var(--primary-color);
 }
 
-.nimiSettingsCard {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
 .settingsPillRow {
     display: flex;
     align-items: center;
-}
-
-.openCenterButton {
-    align-self: flex-start;
-    padding: 5px 10px;
-    border-radius: 6px;
-    border: 1px solid var(--border-color);
-    background: var(--control-background-color);
-    color: var(--foreground-color);
-    font-family: inherit;
-    font-size: 12px;
-    cursor: pointer;
-}
-
-.openCenterButton:hover {
-    background: var(--hover-background-color);
 }

@@ -1,12 +1,13 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import type { NimiAppScope, NimiShellElement } from "@nimiplatform/app-shell";
+import type { NimiAppScope, NimiShellElement, NimiShellSlotState } from "@nimiplatform/app-shell";
 import { createMockDocument, mockLocalStorage } from "@chili3d/core/test-utils";
 import { rs } from "@rstest/core";
 import { ChatPanel } from "../src/chatPanel";
 import {
     CAD_ASSISTANT_SLOT_ID,
+    isCadSlotReady,
     setCadRequireRuntimeOverride,
     setCadShellOverride,
 } from "../src/nimiRuntime";
@@ -30,13 +31,15 @@ const agentMock = rs.hoisted(() => {
 
 rs.mock("../src/llm/agent", () => ({ runAgent: agentMock.runAgent }));
 
-function createFakeShell(): NimiShellElement & {
+function createFakeShell(slotState: NimiShellSlotState | null = null): NimiShellElement & {
     openCenterSpy: ReturnType<typeof rs.fn>;
 } {
     const target = new EventTarget();
     const openCenterSpy = rs.fn();
     return Object.assign(target, {
+        ready: true,
         scope: null,
+        getSlotState: rs.fn(() => slotState),
         openCenter: openCenterSpy,
         openCenterSpy,
     }) as unknown as NimiShellElement & { openCenterSpy: ReturnType<typeof rs.fn> };
@@ -60,7 +63,37 @@ describe("ChatPanel Nimi integration", () => {
         document.body.innerHTML = "";
     });
 
-    test("opens immediately in guest-preview without calling requireNimiRuntime or forcing settings", () => {
+    test("evaluates slot readiness via official isNimiSlotReady helper", () => {
+        expect(
+            isCadSlotReady(
+                createFakeShell({
+                    slotId: CAD_ASSISTANT_SLOT_ID,
+                    posture: "local-configured",
+                    ready: true,
+                } as unknown as NimiShellSlotState),
+            ),
+        ).toBe(true);
+        expect(
+            isCadSlotReady(
+                createFakeShell({
+                    slotId: CAD_ASSISTANT_SLOT_ID,
+                    posture: "cloud-configured",
+                } as unknown as NimiShellSlotState),
+            ),
+        ).toBe(true);
+        expect(
+            isCadSlotReady(
+                createFakeShell({
+                    slotId: CAD_ASSISTANT_SLOT_ID,
+                    posture: "unconfigured",
+                    ready: false,
+                } as unknown as NimiShellSlotState),
+            ),
+        ).toBe(false);
+        expect(isCadSlotReady(createFakeShell(null))).toBe(false);
+    });
+
+    test("opens passively in guest-preview without calling requireNimiRuntime or openCenter", () => {
         const requireSpy = rs.fn(async () => ({
             ok: false as const,
             reason: "signed-out" as const,
@@ -83,12 +116,12 @@ describe("ChatPanel Nimi integration", () => {
         expect(textarea).not.toBeNull();
         expect(panel.querySelector("input[type='password']")).toBeNull();
 
-        // Model pill references declared cad_assistant slot.
+        // Model pill references declared cad_assistant slot inside the AI drawer.
         const pill = panel.querySelector('nimi-model-pill[slot-id="cad_assistant"]');
         expect(pill).not.toBeNull();
     });
 
-    test("user-initiated send triggers requireNimiRuntime and cancels cleanly when disconnected", async () => {
+    test("user-initiated send triggers requireNimiRuntime and returns quietly on connection-required", async () => {
         const requireSpy = rs.fn(async () => ({
             ok: false as const,
             reason: "disconnected" as const,
@@ -97,7 +130,8 @@ describe("ChatPanel Nimi integration", () => {
             slotId: CAD_ASSISTANT_SLOT_ID,
         }));
         setCadRequireRuntimeOverride(requireSpy);
-        setCadShellOverride(createFakeShell());
+        const fakeShell = createFakeShell();
+        setCadShellOverride(fakeShell);
 
         const panel = new ChatPanel();
         document.body.appendChild(panel);
@@ -115,12 +149,59 @@ describe("ChatPanel Nimi integration", () => {
                 slotId: "cad_assistant",
             }),
         );
-        // Preserves user's typed prompt and does NOT start runAgent or render an error toast.
+        // Preserves user's typed prompt, does NOT start runAgent, and does NOT bypass with openCenter.
         expect(textarea.value).toBe("Create a phone stand");
         expect(agentMock.runAgent).not.toHaveBeenCalled();
+        expect(fakeShell.openCenterSpy).not.toHaveBeenCalled();
     });
 
-    test("aborts in-flight AI generation immediately on nimi:revoked or nimi:scope-change(null)", async () => {
+    test("aborts only the in-flight AI stream on transient nimi:scope-change without clearing user messages", async () => {
+        const fakeShell = createFakeShell();
+        setCadShellOverride(fakeShell);
+        const scopeController = new AbortController();
+        const mockScope = {
+            viewKey: "acct-1",
+            signal: scopeController.signal,
+            features: {},
+            client: {},
+        } as unknown as NimiAppScope;
+
+        setCadRequireRuntimeOverride(() => ({
+            ok: true as const,
+            scope: mockScope,
+        }));
+
+        const panel = new ChatPanel();
+        document.body.appendChild(panel);
+
+        const textarea = panel.querySelector("textarea") as HTMLTextAreaElement;
+        textarea.value = "Build a bracket";
+        textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(agentMock.runAgent).toHaveBeenCalledTimes(1);
+        expect(agentMock.signals[0]?.aborted).toBe(false);
+
+        fakeShell.dispatchEvent(
+            new CustomEvent("nimi:scope-change", {
+                detail: {
+                    scope: null,
+                    viewKey: "acct-1",
+                    retained: true,
+                    reason: "transient-disconnect",
+                },
+            }),
+        );
+        expect(agentMock.signals[0]?.aborted).toBe(true);
+
+        agentMock.resolvers.forEach((resolve) => resolve());
+        await Promise.resolve();
+
+        // Transcript preserves the user's message; no workspace reset occurred.
+        expect(panel.textContent).toContain("Build a bracket");
+    });
+
+    test("aborts in-flight AI generation immediately on nimi:revoked", async () => {
         const fakeShell = createFakeShell();
         setCadShellOverride(fakeShell);
         const scopeController = new AbortController();
@@ -154,7 +235,7 @@ describe("ChatPanel Nimi integration", () => {
         await Promise.resolve();
     });
 
-    test("settings overlay opens Nimi Center for cad_assistant without API key fields", () => {
+    test("settings overlay shows nimi-model-pill without API key fields or direct openCenter bypass buttons", () => {
         const fakeShell = createFakeShell();
         setCadShellOverride(fakeShell);
 
@@ -167,14 +248,14 @@ describe("ChatPanel Nimi integration", () => {
         settingsBtn?.click();
 
         expect(panel.querySelector("input[type='password']")).toBeNull();
-        const openCenterBtn = Array.from(panel.querySelectorAll("button")).find(
-            (btn) => btn.textContent === "ai.nimi.openCenter" || btn.textContent?.includes("Nimi Center"),
+        expect(panel.querySelectorAll('nimi-model-pill[slot-id="cad_assistant"]').length).toBeGreaterThanOrEqual(
+            1,
         );
-        expect(openCenterBtn).toBeDefined();
-        openCenterBtn?.click();
-        expect(fakeShell.openCenterSpy).toHaveBeenCalledWith({
-            section: "models",
-            slotId: "cad_assistant",
-        });
+        expect(
+            Array.from(panel.querySelectorAll("button")).find((btn) =>
+                btn.textContent?.includes("Nimi Center"),
+            ),
+        ).toBeUndefined();
+        expect(fakeShell.openCenterSpy).not.toHaveBeenCalled();
     });
 });

@@ -6,12 +6,14 @@ export { ChatPanel } from "./chatPanel";
 export { NimiProvider, toNimiTextTurnInput } from "./llm/nimi";
 export {
     CAD_ASSISTANT_SLOT_ID,
+    type CadScopeDisconnectInfo,
     getCadNimiShell,
     getPassiveCadScope,
+    isCadSlotReady,
     isNimiConnectionRequiredError,
     isNimiConnectionRequiredResult,
+    isNimiSlotReady,
     NimiConnectionRequiredError,
-    openCadModelCenter,
     requireCadRuntime,
     setCadRequireRuntimeOverride,
     setCadShellOverride,

@@ -15,10 +15,12 @@ import {
     type NimiAppScope,
     type NimiRequireRuntimeOptions,
     type NimiRequireRuntimeResult,
+    type NimiScopeChangeReason,
     type NimiShellElement,
     requireNimiRuntime,
     waitForNimiShell,
 } from "@nimiplatform/app-shell";
+import { isNimiStorageNotFoundError } from "@nimiplatform/sdk/app";
 import type { NimiJsonValue } from "@nimiplatform/sdk/contracts";
 import { IndexedDBStorage } from "./indexedDBStorage";
 
@@ -39,6 +41,13 @@ interface StoredRecentRecord {
 interface StoredRecentsIndex {
     readonly format: "chili3d.recents/v1";
     readonly items: StoredRecentRecord[];
+}
+
+export interface NimiScopeChangeDetail {
+    readonly scope: NimiAppScope | null;
+    readonly viewKey?: string | null;
+    readonly retained?: boolean;
+    readonly reason?: NimiScopeChangeReason;
 }
 
 export interface NimiHybridStorageOptions {
@@ -70,31 +79,24 @@ export function normalizeJsonPayload<T>(payload: T): NimiJsonValue {
 }
 
 /**
- * Detects missing-document / missing-asset errors from live Nimi Runtime `BridgeError`
- * (`code: 'not-found'`, `message: 'not-found'`, hyphenated with no `.status` property)
- * as well as standard 404/ENOENT errors.
+ * Determines whether a `nimi:scope-change` event with `scope === null` represents an explicit
+ * sign-out/revocation/manual disconnect (which clears in-memory private Nimi PC caches) versus
+ * a transient disconnect (which must preserve retained view state and local workspace data).
  */
-export function isNotFoundError(error: unknown): boolean {
-    if (!error || typeof error !== "object") return false;
-    const record = error as {
-        code?: unknown;
-        reasonCode?: unknown;
-        status?: unknown;
-        statusCode?: unknown;
-        message?: unknown;
-    };
-    if (record.status === 404 || record.statusCode === 404) return true;
-    const combined = [record.code, record.reasonCode, record.message]
-        .filter((part) => typeof part === "string" || typeof part === "number")
-        .map((part) => String(part).toLowerCase())
-        .join(" ");
+export function isExplicitScopeClear(detail?: NimiScopeChangeDetail | null): boolean {
+    if (!detail) return false;
+    if (detail.retained === true || detail.reason === "transient-disconnect") {
+        return false;
+    }
+    if (detail.retained === false) return true;
     return (
-        combined.includes("not-found")
-        || combined.includes("not_found")
-        || combined.includes("not found")
-        || combined.includes("enoent")
+        detail.reason === "signed-out"
+        || detail.reason === "revoked"
+        || detail.reason === "manual-disconnect"
     );
 }
+
+export { isNimiStorageNotFoundError };
 
 function asChunkedStream(bytes: Uint8Array): AsyncIterable<Uint8Array> {
     return {
@@ -163,14 +165,15 @@ function parseRecentsIndex(raw: unknown): StoredRecentRecord[] {
 /**
  * Dual-partition storage adapter for Chili3D on Nimi Desktop (`managed-web`) and Hosted Web (`web`).
  *
- * - **Guest mode (`scope === null`)**: persists exclusively to an isolated local IndexedDB
+ * - **Guest mode (disconnected)**: persists exclusively to an isolated local IndexedDB
  *   database (`chili3d-guest`). Never contacts Nimi Runtime or opens Nimi Center on startup.
  * - **Connected Nimi PC mode (`scope !== null`)**: persists full CAD documents to Nimi Runtime
  *   managed `assets` (supporting >256 KiB projects) and maintains a lightweight recents index
  *   in Runtime JSON storage (`chili3d-recents-v1.json`).
- * - **Strict account & guest isolation**: clears authenticated in-memory caches immediately on
- *   `nimi:scope-change` (`scope: null`), `nimi:revoked`, `nimi:disconnected`, or account switch,
- *   and never silently merges guest drafts into Nimi PC storage.
+ * - **Transient-disconnect safety**: respects `retained` / `reason` on `nimi:scope-change` and
+ *   `nimi:disconnected`, never wiping local projects or retained state on transient blips, and
+ *   clearing private in-memory Nimi PC recents caches only on explicit sign-out, revocation,
+ *   manual disconnect, or account switch.
  */
 export class NimiHybridStorage implements INimiManagedStorage {
     readonly isNimiManagedStorage = true as const;
@@ -185,8 +188,7 @@ export class NimiHybridStorage implements INimiManagedStorage {
     private activeScope: NimiAppScope | null = null;
     private activeViewKey: string | null = null;
     private recentsCache: StoredRecentRecord[] | null = null;
-    private pendingGuestDraftCount = 0;
-    private readonly dismissedImportViewKeys = new Set<string>();
+    private readonly thumbnailCache = new Map<string, string>();
     private readonly listeners = new Set<(status: NimiStorageStatusSnapshot) => void>();
     private attachedShell: NimiShellElement | null = null;
     private guestInitialized = false;
@@ -208,7 +210,6 @@ export class NimiHybridStorage implements INimiManagedStorage {
         return {
             mode: connected ? "nimi-pc" : "guest",
             viewKey: connected ? this.activeViewKey : null,
-            pendingGuestDraftCount: connected ? this.pendingGuestDraftCount : 0,
         };
     }
 
@@ -251,8 +252,10 @@ export class NimiHybridStorage implements INimiManagedStorage {
         this.attachedShell = shell;
         shell.addEventListener("nimi:scope-change", this.handleScopeChangeEvent);
         shell.addEventListener("nimi:revoked", this.handleRevokedEvent);
-        shell.addEventListener("nimi:disconnected", this.handleRevokedEvent);
-        this.applyScope(shell.scope);
+        shell.addEventListener("nimi:disconnected", this.handleDisconnectedEvent);
+        if (shell.scope && !shell.scope.signal.aborted) {
+            this.applyScope(shell.scope);
+        }
     }
 
     dispose(): void {
@@ -265,56 +268,91 @@ export class NimiHybridStorage implements INimiManagedStorage {
         if (!this.attachedShell) return;
         this.attachedShell.removeEventListener("nimi:scope-change", this.handleScopeChangeEvent);
         this.attachedShell.removeEventListener("nimi:revoked", this.handleRevokedEvent);
-        this.attachedShell.removeEventListener("nimi:disconnected", this.handleRevokedEvent);
+        this.attachedShell.removeEventListener("nimi:disconnected", this.handleDisconnectedEvent);
         this.attachedShell = null;
     }
 
     private readonly handleScopeChangeEvent = (ev: Event) => {
-        const detail = (ev as CustomEvent<{ scope: NimiAppScope | null }>).detail;
-        this.applyScope(detail?.scope ?? null);
+        const detail = (ev as CustomEvent<NimiScopeChangeDetail>).detail;
+        if (detail?.scope) {
+            this.applyScope(detail.scope);
+            return;
+        }
+        if (isExplicitScopeClear(detail)) {
+            this.clearAuthenticatedAndNotify();
+        } else {
+            this.detachScopeTransiently(detail?.viewKey ?? undefined);
+        }
     };
 
     private readonly handleRevokedEvent = () => {
-        this.applyScope(null);
+        this.clearAuthenticatedAndNotify();
+    };
+
+    private readonly handleDisconnectedEvent = (ev: Event) => {
+        const detail = (ev as CustomEvent<{ manual?: boolean; retained?: boolean }>).detail;
+        const explicitClear =
+            detail?.retained === false
+            || (detail?.retained !== true && detail?.manual === true);
+        if (explicitClear) {
+            this.clearAuthenticatedAndNotify();
+        } else {
+            this.detachScopeTransiently();
+        }
     };
 
     applyScope(scope: NimiAppScope | null): void {
         const nextValid = scope && !scope.signal.aborted ? scope : null;
         if (!nextValid) {
-            const changed = this.activeScope !== null || this.activeViewKey !== null;
-            this.clearAuthenticatedState();
-            if (changed) this.emitStatus();
+            this.clearAuthenticatedAndNotify();
             return;
         }
 
         const previousViewKey = this.activeViewKey;
         const switchedAccount = previousViewKey !== null && previousViewKey !== nextValid.viewKey;
         if (switchedAccount || this.activeScope !== nextValid) {
-            // Clear any cached private metadata from a prior account or prior scope.
+            // Clear any cached private metadata from a prior account or stale scope before fresh read.
             this.recentsCache = null;
+            this.thumbnailCache.clear();
         }
         this.activeScope = nextValid;
         this.activeViewKey = nextValid.viewKey;
         nextValid.signal.addEventListener(
             "abort",
             () => {
+                // Only detach the aborted scope handle here; explicit sign-out/revocation events
+                // own clearing private caches so transient disconnects never wipe retained state.
                 if (this.activeScope === nextValid) {
-                    this.clearAuthenticatedState();
-                    this.emitStatus();
+                    this.activeScope = null;
                 }
             },
             { once: true },
         );
 
-        void this.refreshPendingGuestDrafts().catch(() => undefined);
         this.emitStatus();
+    }
+
+    private detachScopeTransiently(retainedViewKey?: string | null): void {
+        this.activeScope = null;
+        if (typeof retainedViewKey === "string" && retainedViewKey.length > 0) {
+            this.activeViewKey = retainedViewKey;
+        }
+    }
+
+    private clearAuthenticatedAndNotify(): void {
+        const changed =
+            this.activeScope !== null
+            || this.activeViewKey !== null
+            || this.recentsCache !== null;
+        this.clearAuthenticatedState();
+        if (changed) this.emitStatus();
     }
 
     private clearAuthenticatedState(): void {
         this.activeScope = null;
         this.activeViewKey = null;
         this.recentsCache = null;
-        this.pendingGuestDraftCount = 0;
+        this.thumbnailCache.clear();
     }
 
     async connectNimiStorage(): Promise<boolean> {
@@ -327,7 +365,6 @@ export class NimiHybridStorage implements INimiManagedStorage {
             return false;
         }
         this.applyScope(result.scope);
-        await this.refreshPendingGuestDrafts();
         return true;
     }
 
@@ -341,13 +378,17 @@ export class NimiHybridStorage implements INimiManagedStorage {
     }
 
     private getLiveScopeOrThrow(): NimiAppScope | null {
-        if (!this.activeScope) return null;
-        if (this.activeScope.signal.aborted) {
-            this.clearAuthenticatedState();
-            this.emitStatus();
+        if (this.activeScope) {
+            if (this.activeScope.signal.aborted) {
+                this.activeScope = null;
+                throw new Error("Nimi PC session disconnected before storage operation completed.");
+            }
+            return this.activeScope;
+        }
+        if (this.activeViewKey !== null) {
             throw new Error("Nimi PC session disconnected before storage operation completed.");
         }
-        return this.activeScope;
+        return null;
     }
 
     async createDBIfNeeded(_database: string, tables: string[]): Promise<void> {
@@ -356,6 +397,17 @@ export class NimiHybridStorage implements INimiManagedStorage {
     }
 
     async get(_database: string, table: string, id: string): Promise<any> {
+        if (!this.activeScope && this.activeViewKey !== null && table === Constants.RecentTable) {
+            const cached = this.recentsCache?.find((item) => item.id === id);
+            if (!cached) return undefined;
+            return {
+                id: cached.id,
+                name: cached.name,
+                date: cached.date,
+                image: this.thumbnailCache.get(cached.id) ?? "",
+            };
+        }
+
         const scope = this.getLiveScopeOrThrow();
         if (!scope) {
             await this.ensureGuestDB();
@@ -367,7 +419,7 @@ export class NimiHybridStorage implements INimiManagedStorage {
                 const bytes = await readAssetBytes(scope, documentAssetPath(id));
                 return JSON.parse(new TextDecoder().decode(bytes));
             } catch (error) {
-                if (isNotFoundError(error)) return undefined;
+                if (isNimiStorageNotFoundError(error)) return undefined;
                 throw error;
             }
         }
@@ -380,10 +432,12 @@ export class NimiHybridStorage implements INimiManagedStorage {
         }
 
         try {
-            const doc = await scope.client.storage.readJson(`chili3d-kv-${encodeAssetSegment(table)}-${encodeAssetSegment(id)}.json`);
+            const doc = await scope.client.storage.readJson(
+                `chili3d-kv-${encodeAssetSegment(table)}-${encodeAssetSegment(id)}.json`,
+            );
             return doc.value;
         } catch (error) {
-            if (isNotFoundError(error)) return undefined;
+            if (isNimiStorageNotFoundError(error)) return undefined;
             throw error;
         }
     }
@@ -409,6 +463,9 @@ export class NimiHybridStorage implements INimiManagedStorage {
                 thumbnailPath = thumbnailAssetPath(id);
                 const thumbBytes = new TextEncoder().encode(dto.image);
                 await writeAssetBytes(scope, thumbnailPath, thumbBytes, "text/plain");
+                if (this.activeScope === scope) {
+                    this.thumbnailCache.set(id, dto.image);
+                }
             }
             const current = await this.readRecentsIndex(scope);
             const nextEntry: StoredRecentRecord = {
@@ -441,7 +498,7 @@ export class NimiHybridStorage implements INimiManagedStorage {
             try {
                 await scope.client.storage.assets.remove(documentAssetPath(id));
             } catch (error) {
-                if (!isNotFoundError(error)) throw error;
+                if (!isNimiStorageNotFoundError(error)) throw error;
             }
             return true;
         }
@@ -450,10 +507,11 @@ export class NimiHybridStorage implements INimiManagedStorage {
             const current = await this.readRecentsIndex(scope);
             const next = current.filter((item) => item.id !== id);
             await this.writeRecentsIndex(scope, next);
+            this.thumbnailCache.delete(id);
             try {
                 await scope.client.storage.assets.remove(thumbnailAssetPath(id));
             } catch (error) {
-                if (!isNotFoundError(error)) throw error;
+                if (!isNimiStorageNotFoundError(error)) throw error;
             }
             return true;
         }
@@ -463,12 +521,26 @@ export class NimiHybridStorage implements INimiManagedStorage {
                 `chili3d-kv-${encodeAssetSegment(table)}-${encodeAssetSegment(id)}.json`,
             );
         } catch (error) {
-            if (!isNotFoundError(error)) throw error;
+            if (!isNimiStorageNotFoundError(error)) throw error;
         }
         return true;
     }
 
     async page(_database: string, table: string, page: number): Promise<any[]> {
+        if (!this.activeScope && this.activeViewKey !== null) {
+            if (table === Constants.RecentTable && this.recentsCache !== null) {
+                const sorted = [...this.recentsCache].sort((a, b) => b.date - a.date);
+                const start = Math.max(0, page) * PAGE_SIZE;
+                return sorted.slice(start, start + PAGE_SIZE).map((entry) => ({
+                    id: entry.id,
+                    name: entry.name,
+                    date: entry.date,
+                    image: this.thumbnailCache.get(entry.id) ?? "",
+                }));
+            }
+            return [];
+        }
+
         const scope = this.getLiveScopeOrThrow();
         if (!scope) {
             await this.ensureGuestDB();
@@ -498,7 +570,7 @@ export class NimiHybridStorage implements INimiManagedStorage {
             }
             return [...items];
         } catch (error) {
-            if (isNotFoundError(error)) {
+            if (isNimiStorageNotFoundError(error)) {
                 if (this.activeScope === scope) {
                     this.recentsCache = [];
                 }
@@ -528,8 +600,11 @@ export class NimiHybridStorage implements INimiManagedStorage {
             try {
                 const bytes = await readAssetBytes(scope, record.thumbnailPath);
                 image = new TextDecoder().decode(bytes);
+                if (this.activeScope === scope) {
+                    this.thumbnailCache.set(record.id, image);
+                }
             } catch (error) {
-                if (!isNotFoundError(error)) {
+                if (!isNimiStorageNotFoundError(error)) {
                     Logger.warn(`Failed to load thumbnail for ${record.id}`, error);
                 }
             }
@@ -540,82 +615,5 @@ export class NimiHybridStorage implements INimiManagedStorage {
             date: record.date,
             image: image ?? "",
         };
-    }
-
-    private async listAllGuestRecents(): Promise<RecentDocumentDTO[]> {
-        await this.ensureGuestDB();
-        const all: RecentDocumentDTO[] = [];
-        for (let pageIndex = 0; ; pageIndex++) {
-            const batch = (await this.guestStorage.page(
-                GUEST_DB_NAME,
-                Constants.RecentTable,
-                pageIndex,
-            )) as RecentDocumentDTO[];
-            all.push(...batch);
-            if (batch.length < PAGE_SIZE) break;
-        }
-        return all;
-    }
-
-    async refreshPendingGuestDrafts(): Promise<number> {
-        if (!this.activeScope || this.activeScope.signal.aborted) {
-            this.pendingGuestDraftCount = 0;
-            return 0;
-        }
-        if (this.activeViewKey && this.dismissedImportViewKeys.has(this.activeViewKey)) {
-            this.pendingGuestDraftCount = 0;
-            return 0;
-        }
-        try {
-            const drafts = await this.listAllGuestRecents();
-            this.pendingGuestDraftCount = drafts.length;
-            this.emitStatus();
-            return drafts.length;
-        } catch {
-            this.pendingGuestDraftCount = 0;
-            return 0;
-        }
-    }
-
-    async importGuestDraftsToNimiPC(): Promise<{ imported: number }> {
-        const scope = this.getLiveScopeOrThrow();
-        if (!scope) {
-            throw new Error("Connect your Nimi PC before importing guest drafts.");
-        }
-        const drafts = await this.listAllGuestRecents();
-        let imported = 0;
-        for (const draft of drafts) {
-            const docData = await this.guestStorage.get(GUEST_DB_NAME, Constants.DocumentTable, draft.id);
-            if (docData !== undefined) {
-                await this.put(Constants.DBName, Constants.DocumentTable, draft.id, docData);
-                await this.put(Constants.DBName, Constants.RecentTable, draft.id, draft);
-                await this.guestStorage.delete(GUEST_DB_NAME, Constants.DocumentTable, draft.id);
-                await this.guestStorage.delete(GUEST_DB_NAME, Constants.RecentTable, draft.id);
-                imported++;
-            } else {
-                await this.guestStorage.delete(GUEST_DB_NAME, Constants.RecentTable, draft.id);
-            }
-        }
-        this.pendingGuestDraftCount = 0;
-        this.emitStatus();
-        return { imported };
-    }
-
-    dismissGuestDraftImport(): void {
-        if (this.activeViewKey) {
-            this.dismissedImportViewKeys.add(this.activeViewKey);
-        }
-        this.pendingGuestDraftCount = 0;
-        this.emitStatus();
-    }
-
-    async discardGuestDrafts(): Promise<void> {
-        const drafts = await this.listAllGuestRecents();
-        for (const draft of drafts) {
-            await this.guestStorage.delete(GUEST_DB_NAME, Constants.DocumentTable, draft.id);
-            await this.guestStorage.delete(GUEST_DB_NAME, Constants.RecentTable, draft.id);
-        }
-        this.pendingGuestDraftCount = 0;
-        this.emitStatus();
     }
 }
