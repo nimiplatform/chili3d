@@ -1,0 +1,53 @@
+schema_version: 2
+app_id: io.github.nimiplatform.chili3d
+profile: standalone
+manifest_role: submitted-input
+carriers:
+  - managed-web
+  - web
+locales:
+  en:
+    display_name: Chili3D
+    summary: Browser-native parametric 3D CAD studio powered by OpenCascade WASM, Three.js, and an AI CAD copilot.
+  zh:
+    display_name: Chili3D
+    summary: 基于 OpenCascade WASM 与 Three.js 的浏览器参数化 3D CAD 工作室，内置 AI 参数化建模助手。
+surface_tone: auto
+access_mode: guest-preview
+public_slug: chili3d
+routing_mode: spa
+app_access:
+  - runtime.consume
+ai_slots:
+  - slot_id: cad_assistant
+    capability_contract: text.generate
+    label: AI CAD Copilot
+    description: Parametric 3D modeling copilot for generating geometry, editing solids and sketches, and explaining selected 3D shapes.
+    required: true
+remote_access:
+  mode: direct
+storage_policy:
+  kind: nimi-mediated-default
+build:
+  output_dir: dist/renderer
+  build_command: pnpm run build
+  test_command: pnpm run test:app
+  targets:
+    desktop-universal:
+      payload_path: dist/renderer
+      runtime_entry: payload/index.html
+      build_command: pnpm run build
+    web:
+      payload_path: dist-web
+      runtime_entry: payload/index.html
+      build_command: pnpm run build:web
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:4418
+  web:
+    command: pnpm run dev:web
+    local_port: 4418
+metadata:
+  icon: assets/icon.png
+  homepage_url: https://github.com/nimiplatform/chili3d
+  support_url: https://github.com/nimiplatform/chili3d/issues

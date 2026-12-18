@@ -3,4 +3,18 @@
 
 export { bridgePortFromUrl, connectBridge, DEFAULT_BRIDGE_PORT } from "./bridge";
 export { ChatPanel } from "./chatPanel";
+export { NimiProvider, toNimiTextTurnInput } from "./llm/nimi";
+export {
+    CAD_ASSISTANT_SLOT_ID,
+    getCadNimiShell,
+    getPassiveCadScope,
+    isNimiConnectionRequiredError,
+    isNimiConnectionRequiredResult,
+    NimiConnectionRequiredError,
+    openCadModelCenter,
+    requireCadRuntime,
+    setCadRequireRuntimeOverride,
+    setCadShellOverride,
+    subscribeCadRuntimeLifecycle,
+} from "./nimiRuntime";
 export { type Skill, SkillStore } from "./skills";

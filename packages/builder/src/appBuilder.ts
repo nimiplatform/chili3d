@@ -77,6 +77,20 @@ export class AppBuilder {
         return this;
     }
 
+    useNimiStorage() {
+        this._inits.push(async () => {
+            Logger.info("initializing NimiHybridStorage");
+
+            const db = await import("@chili3d/storage");
+            this._storage = new db.NimiHybridStorage();
+            await this._storage.createDBIfNeeded(Constants.DBName, [
+                Constants.DocumentTable,
+                Constants.RecentTable,
+            ]);
+        });
+        return this;
+    }
+
     useWasmOcc() {
         this._inits.push(async () => {
             Logger.info("initializing wasm occ");

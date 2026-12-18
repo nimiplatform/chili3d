@@ -1,7 +1,7 @@
 {
     "name": "@chili3d/ai",
     "version": "0.8.0",
-    "description": "In-app AI chat assistant for Chili3D (zero-relay, browser-direct)",
+    "description": "In-app AI CAD Copilot for Chili3D powered by Nimi Runtime",
     "main": "src/index.ts",
     "devDependencies": {
         "@chili3d/core": "*",
@@ -9,8 +9,8 @@
         "@chili3d/parametric": "*"
     },
     "dependencies": {
-        "@anthropic-ai/sdk": "^1.8.0",
-        "marked": "^18.0.12",
-        "openai": "^7.10.0"
+        "@nimiplatform/app-shell": "^0.26.0",
+        "@nimiplatform/sdk": "^0.26.0",
+        "marked": "^18.0.12"
     }
 }

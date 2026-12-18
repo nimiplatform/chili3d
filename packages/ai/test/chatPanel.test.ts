@@ -4,6 +4,7 @@
 import { type IDocument, type IHistoryRecord, PubSub } from "@chili3d/core";
 import { createMockDocument, createPlainNode, mockLocalStorage } from "@chili3d/core/test-utils";
 import { rs } from "@rstest/core";
+import type { NimiAppScope } from "@nimiplatform/app-shell";
 import { ChatPanel } from "../src/chatPanel";
 import {
     readConversations,
@@ -11,6 +12,7 @@ import {
     type StoredMessage,
     writeConversations,
 } from "../src/history";
+import { setCadRequireRuntimeOverride } from "../src/nimiRuntime";
 import { loadConfig, saveConfig } from "../src/settings";
 import { type AskRequest, setAskHandler } from "../src/tools/askUser";
 
@@ -133,7 +135,20 @@ rs.mock("../src/chatPanel.module.css", () => ({
     askInputRow: "askInputRow",
     askInput: "askInput",
     askAnswer: "askAnswer",
+    modelPillRow: "modelPillRow",
+    starterList: "starterList",
+    starterChip: "starterChip",
+    nimiSettingsCard: "nimiSettingsCard",
+    settingsPillRow: "settingsPillRow",
+    openCenterButton: "openCenterButton",
 }));
+
+const mockTestScope = {
+    viewKey: "test-view",
+    signal: new AbortController().signal,
+    features: {},
+    client: {},
+} as unknown as NimiAppScope;
 
 // File-level, not per-describe: the panels share localStorage, PubSub and the ask handler, and a
 // suite that left any of them dirty would leak into whichever suite ran next.
@@ -142,12 +157,14 @@ beforeEach(() => {
     agentMock.pending.length = 0;
     agentMock.runAgent.mockClear();
     referenceMock.readReference.mockClear();
+    setCadRequireRuntimeOverride(() => ({ ok: true, scope: mockTestScope }));
 });
 
 afterEach(() => {
     // Each panel subscribes for its whole life; drop them so panels outlive their test.
     PubSub.default.removeAll("activeViewChanged");
     setAskHandler(undefined);
+    setCadRequireRuntimeOverride(null);
 });
 
 /**
@@ -181,7 +198,7 @@ function fakeGeometry(list: HTMLElement, height: () => number, clientHeight = 20
 
 describe("ChatPanel", () => {
     test("ignores a re-entrant send while a run is in flight", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
 
@@ -246,7 +263,7 @@ describe("ChatPanel", () => {
     });
 
     test("trims history to fit the window, keeping the newest turns", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 400 });
+        saveConfig({ contextWindow: 400 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         for (let i = 0; i < 45; i++) {
@@ -263,7 +280,7 @@ describe("ChatPanel", () => {
     });
 
     test("folds what the trim dropped into the journal", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 400 });
+        saveConfig({ contextWindow: 400 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         for (let i = 0; i < 45; i++) {
@@ -279,7 +296,7 @@ describe("ChatPanel", () => {
     });
 
     test("leaves a history with no real user turn intact rather than splitting a tool pair", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 10 });
+        saveConfig({ contextWindow: 10 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         for (let i = 0; i < 5; i++) messages.push({ role: "assistant", content: `${i}${"x".repeat(99)}` });
@@ -292,7 +309,7 @@ describe("ChatPanel", () => {
     });
 
     test("does not treat a recovery nudge as a turn boundary", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 10 });
+        saveConfig({ contextWindow: 10 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         messages.push(
@@ -312,7 +329,7 @@ describe("ChatPanel", () => {
     });
 
     test("drops a recovery nudge the model never answered before the next turn", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         messages.push(
@@ -331,7 +348,7 @@ describe("ChatPanel", () => {
     test("drops a recovery nudge even when an empty assistant turn follows it", () => {
         // The loop pushes an assistant every iteration, and every provider discards an empty one,
         // so the nudge is still effectively last.
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         messages.push(
@@ -347,7 +364,7 @@ describe("ChatPanel", () => {
     });
 
     test("keeps the current turn whole rather than starting on a tool result", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 10 });
+        saveConfig({ contextWindow: 10 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         messages.push(
@@ -369,7 +386,7 @@ describe("ChatPanel", () => {
     });
 
     test("reports a trim that only removed screenshots as a change", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 1_000_000 });
+        saveConfig({ contextWindow: 1_000_000 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         const screenshot = [{ mediaType: "image/jpeg", data: "x".repeat(286_000) }];
@@ -390,7 +407,7 @@ describe("ChatPanel", () => {
     });
 
     test("a hard trim keeps the newest screenshot instead of clearing them all", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 1_000_000 });
+        saveConfig({ contextWindow: 1_000_000 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         const oldShot = [{ mediaType: "image/jpeg", data: "x".repeat(1_000) }];
@@ -586,7 +603,7 @@ describe("ChatPanel", () => {
         });
 
         test("snapshots the turn's images when the turn begins", async () => {
-            saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+            saveConfig({});
             const panel = new ChatPanel();
             let state: { images: unknown[] } | undefined;
             agentMock.runAgent.mockImplementationOnce(async () => {
@@ -605,7 +622,7 @@ describe("ChatPanel", () => {
         // 300k characters of base64 against a 200k window: four characters to the token puts it at
         // 75k and it fits. The tokenizer has no word boundaries to work with there and spends ~1.44
         // characters per token, so it is ~200k — over the window, and the trim has to fire.
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 200_000 });
+        saveConfig({ contextWindow: 200_000 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         messages.push({ role: "user", content: `data:image/png;base64,${"A".repeat(300_000)}` });
@@ -619,7 +636,7 @@ describe("ChatPanel", () => {
 
     test("drops the earlier turns' screenshots but keeps the user's own images", () => {
         // A window the transcript's text never threatens, so the image rule is what is tested.
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 1_000_000 });
+        saveConfig({ contextWindow: 1_000_000 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         const screenshot = [{ mediaType: "image/jpeg", data: "x".repeat(286_000) }];
@@ -651,7 +668,7 @@ describe("ChatPanel", () => {
     });
 
     test("keeps the images the new message itself carries", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 1_000_000 });
+        saveConfig({ contextWindow: 1_000_000 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         const screenshot = [{ mediaType: "image/jpeg", data: "x".repeat(286_000) }];
@@ -681,7 +698,7 @@ describe("ChatPanel", () => {
         // a screenshot (~286k characters, some 71k by the text rule) does not fit that room — it
         // trimmed the oldest 17 turns away when this was written. The API bills its area, ~3.3k,
         // and nothing needs to go.
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 200_000 });
+        saveConfig({ contextWindow: 200_000 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         for (let i = 0; i < 40; i++) {
@@ -698,7 +715,7 @@ describe("ChatPanel", () => {
     test("drops earlier turns' reasoning when a turn begins", async () => {
         // The ended turn's reasoning alone exceeds the window: counted, it would trim the turn
         // away before the new one is sent.
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 100_000 });
+        saveConfig({ contextWindow: 100_000 });
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         const thinking = [{ type: "thinking", thinking: "x".repeat(400_000), signature: "sig" }];
@@ -721,7 +738,7 @@ describe("ChatPanel", () => {
     });
 
     test("trim cuts at a user boundary so tool_use/tool_result pairs stay intact", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 400 });
+        saveConfig({ contextWindow: 400 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         // An oversized opening turn: dropping it must take its tools with it, not leave them
@@ -743,7 +760,7 @@ describe("ChatPanel", () => {
     });
 
     test("keeps the newest message even when it alone overruns the window", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 100 });
+        saveConfig({ contextWindow: 100 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         messages.push({ role: "user", content: "short" });
@@ -757,7 +774,7 @@ describe("ChatPanel", () => {
     });
 
     test("scrolls the message list to the bottom immediately on send", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
 
@@ -784,7 +801,7 @@ describe("ChatPanel", () => {
     });
 
     test("shows a three-dot thinking indicator while the agent runs", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
 
@@ -798,7 +815,7 @@ describe("ChatPanel", () => {
     });
 
     test("keeps the waiting dots below the turn while the agent is still running", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         let callbacks: any;
         agentMock.runAgent.mockImplementationOnce(
@@ -831,7 +848,7 @@ describe("ChatPanel", () => {
     });
 
     test("renders streamed text as markdown and escapes raw html", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         agentMock.runAgent.mockImplementationOnce(async (opts: any) => {
             opts.callbacks.onTextDelta("**bold** and `code`\n\n<img src=x onerror=alert(1)>");
         });
@@ -851,7 +868,7 @@ describe("ChatPanel", () => {
     });
 
     test("tool cards show a summary row and toggle details on click", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         agentMock.runAgent.mockImplementationOnce(async (opts: any) => {
             opts.callbacks.onToolCall({
                 name: "run_program",
@@ -879,7 +896,7 @@ describe("ChatPanel", () => {
     });
 
     test("tool cards render created and removed nodes from run_program", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         agentMock.runAgent.mockImplementationOnce(async (opts: any) => {
             opts.callbacks.onToolCall({
                 name: "run_program",
@@ -900,7 +917,7 @@ describe("ChatPanel", () => {
     });
 
     test("tool cards with an error result open by default", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         agentMock.runAgent.mockImplementationOnce(async (opts: any) => {
             opts.callbacks.onToolCall({
                 name: "run_program",
@@ -922,7 +939,7 @@ describe("ChatPanel", () => {
     });
 
     test("marks the top of the transcript once history outgrows the context", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 200 });
+        saveConfig({ contextWindow: 200 });
         const panel = new ChatPanel();
         const messages = (panel as any).messages as any[];
         for (let i = 0; i < 45; i++) messages.push({ role: "user", content: `m${i}`.padEnd(40, "x") });
@@ -941,7 +958,7 @@ describe("ChatPanel", () => {
     });
 
     test("shows reasoning while it streams and folds it away once the reply starts", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         let callbacks: any;
         agentMock.runAgent.mockImplementationOnce(
@@ -981,7 +998,7 @@ describe("ChatPanel", () => {
     });
 
     test("previews one line of a long train of thought while it streams, a bounded head+tail once folded", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const document = createMockDocument();
         const panel = new ChatPanel();
         (panel as any).openDocument(document);
@@ -1025,7 +1042,7 @@ describe("ChatPanel", () => {
     });
 
     test("fills the reasoning body from what the stream has kept when expanded mid-stream", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         let callbacks: any;
@@ -1062,7 +1079,7 @@ describe("ChatPanel", () => {
     });
 
     test("reveals the nodes a card names when its summary is clicked", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const box = createPlainNode("Box", "node-1");
         const selected: string[][] = [];
         const fitContent = rs.fn(() => {});
@@ -1099,7 +1116,7 @@ describe("ChatPanel", () => {
     });
 
     test("leaves removed nodes unclickable, since they no longer exist", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         agentMock.runAgent.mockImplementationOnce(async (opts: any) => {
             opts.callbacks.onToolCall({
                 name: "run_program",
@@ -1116,7 +1133,7 @@ describe("ChatPanel", () => {
     });
 
     test("interleaves paragraphs and tool cards in the order they streamed", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         agentMock.runAgent.mockImplementationOnce(async (opts: any) => {
             opts.callbacks.onTextDelta("Looking");
             opts.callbacks.onToolCall({ name: "screenshot", arguments: "{}", result: "{}" });
@@ -1151,7 +1168,7 @@ describe("ChatPanel", () => {
     });
 
     test("carries the reader along only while they are at the bottom", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         let callbacks: any;
@@ -1201,7 +1218,7 @@ describe("ChatPanel", () => {
     });
 
     test("a tool card landing does not leave a following reader behind", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         let callbacks: any;
@@ -1232,7 +1249,7 @@ describe("ChatPanel", () => {
     });
 
     test("draws a frame's worth of streamed text in one go, not once per delta", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         let callbacks: any;
@@ -1279,7 +1296,7 @@ describe("ChatPanel", () => {
     });
 
     test("freezes completed markdown blocks and redraws only the tail still streaming", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         let callbacks: any;
@@ -1313,7 +1330,7 @@ describe("ChatPanel", () => {
     });
 
     test("holds an unclosed code fence in the streaming tail, blank lines and all", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         let callbacks: any;
@@ -1343,7 +1360,7 @@ describe("ChatPanel", () => {
     });
 
     test("settles a paragraph with one whole-text render when it closes", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         let callbacks: any;
@@ -1375,7 +1392,7 @@ describe("ChatPanel", () => {
 
     test("an attachment that decodes late is carried past rather than left below the fold", async () => {
         let decoded = false;
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         agentMock.runAgent.mockImplementationOnce(
@@ -1405,7 +1422,7 @@ describe("ChatPanel", () => {
     });
 
     test("reports the elapsed time in the footer of a turn that called tools", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         agentMock.runAgent.mockImplementationOnce(async (opts: any) => {
             opts.callbacks.onToolCall({ name: "run_program", arguments: "{}", result: "{}" });
         });
@@ -1423,7 +1440,7 @@ describe("ChatPanel", () => {
     });
 
     test("shows a copy button and timestamp under a completed reply", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         agentMock.runAgent.mockImplementationOnce(async (opts: any) => {
             opts.callbacks.onTextDelta("hello");
         });
@@ -1440,7 +1457,7 @@ describe("ChatPanel", () => {
     });
 
     test("hides the message list while empty and reveals it on first send", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         agentMock.runAgent.mockImplementationOnce(async () => {});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
@@ -1458,7 +1475,7 @@ describe("ChatPanel", () => {
     });
 
     test("send button becomes a stop control while running and aborts the run", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         agentMock.runAgent.mockImplementationOnce(async (opts: any) => {
             opts.callbacks.onTextDelta("partial");
             await new Promise((_, reject) => {
@@ -1496,7 +1513,7 @@ describe("ChatPanel", () => {
     });
 
     test("interrupting before any text removes the empty bubble without an error", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         agentMock.runAgent.mockImplementationOnce(async (opts: any) => {
             await new Promise((_, reject) => {
                 opts.signal.addEventListener("abort", () =>
@@ -1518,7 +1535,7 @@ describe("ChatPanel", () => {
     });
 
     test("aborts a run in flight when a new conversation starts", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         let signal: AbortSignal | undefined;
@@ -1544,7 +1561,7 @@ describe("ChatPanel", () => {
     });
 
     test("aborts a run in flight when another conversation is opened", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         let signal: AbortSignal | undefined;
@@ -1571,29 +1588,24 @@ describe("ChatPanel", () => {
         await sending;
     });
 
-    test("settings overlay opens over the panel, saves config, and shows the model badge", async () => {
+    test("settings overlay opens over the panel, saves preferences, and keeps credentials out of storage", async () => {
         const panel = new ChatPanel();
         const anyPanel = panel as any;
 
         const overlay = panel.querySelector(".settingsOverlay") as HTMLElement;
         expect(overlay).not.toBeNull();
         expect(overlay.style.display).toBe("none");
-        expect(anyPanel.configured).toBe(false);
 
         (anyPanel.settingsButtonEl as HTMLButtonElement).click();
         expect(overlay.style.display).toBe("flex");
 
-        anyPanel.apiKeyInput.value = "sk-test";
         anyPanel.contextWindowSelect.value = "256000";
         (overlay.querySelector("form") as HTMLFormElement).requestSubmit();
         await new Promise((resolve) => setTimeout(resolve, 0));
 
         expect(overlay.style.display).toBe("none");
-        expect(loadConfig()?.apiKey).toBe("sk-test");
         expect(loadConfig()?.contextWindow).toBe(256000);
-        expect(anyPanel.configured).toBe(true);
-        // The key must stay out of persistent storage
-        expect(localStorage.getItem("chili3d.app.ai.config")).not.toContain("sk-test");
+        expect(panel.querySelector("input[type='password']")).toBeNull();
     });
 
     test("cancel closes the settings overlay without persisting", () => {
@@ -1602,12 +1614,11 @@ describe("ChatPanel", () => {
 
         (anyPanel.settingsButtonEl as HTMLButtonElement).click();
         const overlay = panel.querySelector(".settingsOverlay") as HTMLElement;
-        anyPanel.apiKeyInput.value = "sk-nope";
+        anyPanel.contextWindowSelect.value = "512000";
         (overlay.querySelector(".cancelButton") as HTMLButtonElement).click();
 
         expect(overlay.style.display).toBe("none");
         expect(loadConfig()).toBeUndefined();
-        expect(anyPanel.configured).toBe(false);
     });
 
     test("settings overlay carries the panel's own close button", () => {
@@ -1649,8 +1660,6 @@ describe("ChatPanel", () => {
         const panel = new ChatPanel();
         const select = (panel as any).effortSelect as HTMLSelectElement;
 
-        // The empty first option is the endpoint's own default: sending nothing is what keeps a
-        // relay that has never heard of the field working.
         expect(Array.from(select.options).map((o) => o.value)).toEqual([
             "",
             "low",
@@ -1668,7 +1677,7 @@ describe("ChatPanel", () => {
     });
 
     test("shows the thinking depth a saved config carries", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", reasoningEffort: "max" });
+        saveConfig({ reasoningEffort: "max" });
         const panel = new ChatPanel();
 
         (panel as any).settingsButtonEl.click();
@@ -1677,14 +1686,12 @@ describe("ChatPanel", () => {
     });
 
     test("keeps a window size that is not one of the tiers", async () => {
-        // A value typed in while this was still a number field.
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 300000 });
+        saveConfig({ contextWindow: 300000 });
         const panel = new ChatPanel();
         const anyPanel = panel as any;
 
         (anyPanel.settingsButtonEl as HTMLButtonElement).click();
 
-        // It has to show, not blank out — a blank select saves the default and loses the value.
         expect(anyPanel.contextWindowSelect.value).toBe("300000");
         expect(anyPanel.contextWindowSelect.selectedOptions[0].textContent).toBe("300k");
 
@@ -1694,141 +1701,8 @@ describe("ChatPanel", () => {
         expect(loadConfig()?.contextWindow).toBe(300000);
     });
 
-    test("settings form carries password-manager semantics", () => {
-        const panel = new ChatPanel();
-        const anyPanel = panel as any;
-
-        const inputs = Array.from(panel.querySelectorAll("input")) as HTMLInputElement[];
-        const username = inputs.find((i) => i.autocomplete === "username");
-        const password = inputs.find((i) => i.autocomplete === "current-password");
-        expect(username).not.toBeUndefined();
-        expect(password).not.toBeUndefined();
-        expect(password?.type).toBe("password");
-        expect(password?.closest("form")).not.toBeNull();
-        expect(username?.closest("form")).toBe(password?.closest("form"));
-
-        anyPanel.providerSelect.value = "openai";
-        anyPanel.providerSelect.onchange?.(new Event("change"));
-        expect(username?.value).toBe("openai");
-    });
-
-    test("a provider switch adopts the preset values the fields still hold", () => {
-        const panel = new ChatPanel();
-        const anyPanel = panel as any;
-        // Nothing saved: the fields start as the anthropic preset's.
-        (anyPanel.settingsButtonEl as HTMLButtonElement).click();
-        expect(anyPanel.modelInput.value).toBe("claude-opus-5");
-
-        const switchTo = (id: string) => {
-            anyPanel.providerSelect.value = id;
-            anyPanel.providerSelect.onchange?.(new Event("change"));
-        };
-
-        switchTo("openai");
-        expect(anyPanel.baseURLInput.value).toBe("https://api.openai.com/v1");
-        expect(anyPanel.modelInput.value).toBe("gpt-5.5");
-
-        // And back: the field now holds openai's URL, which is still the preset's to change —
-        // the switch has to know where the value came from, not just that it is non-empty.
-        switchTo("anthropic");
-        expect(anyPanel.baseURLInput.value).toBe("https://api.anthropic.com");
-        expect(anyPanel.modelInput.value).toBe("claude-opus-5");
-    });
-
-    test("keeps the base URL and model the user has made their own", () => {
-        const panel = new ChatPanel();
-        const anyPanel = panel as any;
-        (anyPanel.settingsButtonEl as HTMLButtonElement).click();
-        anyPanel.baseURLInput.value = "https://my-proxy.example/v1";
-        anyPanel.modelInput.value = "gpt-5.5-codex";
-
-        anyPanel.providerSelect.value = "responses";
-        anyPanel.providerSelect.onchange?.(new Event("change"));
-
-        // A switch is a routing choice, not a reset: what the user typed survives it, field by
-        // field — the base URL is theirs, while the model still only carries an edited value here.
-        expect(anyPanel.baseURLInput.value).toBe("https://my-proxy.example/v1");
-        expect(anyPanel.modelInput.value).toBe("gpt-5.5-codex");
-
-        // The window is a setting of the user's too, and a provider switch has no business
-        // resetting it to the default behind their back.
-        anyPanel.contextWindowSelect.value = "200000";
-        anyPanel.providerSelect.value = "anthropic";
-        anyPanel.providerSelect.onchange?.(new Event("change"));
-        expect(anyPanel.contextWindowSelect.value).toBe("200000");
-    });
-
-    test("follows the preset in the field the user did not change", () => {
-        const panel = new ChatPanel();
-        const anyPanel = panel as any;
-        (anyPanel.settingsButtonEl as HTMLButtonElement).click();
-        anyPanel.modelInput.value = "my-model";
-
-        anyPanel.providerSelect.value = "responses";
-        anyPanel.providerSelect.onchange?.(new Event("change"));
-
-        // Per field, not per form: the base URL still holds anthropic's, so the preset re-points
-        // it; the model is the user's and stays.
-        expect(anyPanel.baseURLInput.value).toBe("https://api.openai.com/v1");
-        expect(anyPanel.modelInput.value).toBe("my-model");
-    });
-
-    test("fills a field the user has emptied when the provider changes", () => {
-        const panel = new ChatPanel();
-        const anyPanel = panel as any;
-        (anyPanel.settingsButtonEl as HTMLButtonElement).click();
-        anyPanel.modelInput.value = "";
-
-        anyPanel.providerSelect.value = "responses";
-        anyPanel.providerSelect.onchange?.(new Event("change"));
-
-        // Empty says nothing worth keeping, so the preset has it — unlike a value that was typed
-        // and then changed to another, which stays the user's.
-        expect(anyPanel.modelInput.value).toBe("gpt-5.5");
-    });
-
-    test("offers the api key to the password manager when saving settings", async () => {
-        const store = rs.fn(async (_cred: unknown) => undefined);
-        class FakePasswordCredential {
-            constructor(public data: { id: string; password: string }) {}
-        }
-        rs.stubGlobal("PasswordCredential", FakePasswordCredential);
-        const originalCredentials = navigator.credentials;
-        Object.defineProperty(navigator, "credentials", { value: { store }, configurable: true });
-        try {
-            const panel = new ChatPanel();
-            const anyPanel = panel as any;
-            anyPanel.apiKeyInput.value = "sk-live";
-            anyPanel.modelInput.value = "m";
-            await anyPanel.saveSettings();
-
-            expect(store.mock.calls.length).toBe(1);
-            const cred = store.mock.calls[0][0] as FakePasswordCredential;
-            expect(cred.data).toEqual({ id: "anthropic", password: "sk-live" });
-            expect(loadConfig()?.apiKey).toBe("sk-live");
-        } finally {
-            Object.defineProperty(navigator, "credentials", {
-                value: originalCredentials,
-                configurable: true,
-            });
-            rs.unstubAllGlobals();
-        }
-    });
-
-    test("saving settings works when the Credential Management API is unavailable", async () => {
-        const panel = new ChatPanel();
-        const anyPanel = panel as any;
-        anyPanel.apiKeyInput.value = "sk-session";
-        anyPanel.modelInput.value = "m";
-        await anyPanel.saveSettings();
-
-        expect(loadConfig()?.apiKey).toBe("sk-session");
-        expect(anyPanel.configured).toBe(true);
-        expect(localStorage.getItem("chili3d.app.ai.config")).not.toContain("sk-session");
-    });
-
     test("enter sends, shift+enter inserts a newline", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         anyPanel.input.value = "hi";
@@ -1849,7 +1723,7 @@ describe("ChatPanel", () => {
     });
 
     test("an Enter that confirms an IME candidate does not send", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         anyPanel.input.value = "ni";
@@ -1864,7 +1738,7 @@ describe("ChatPanel", () => {
     test("an Enter carrying keyCode 229 does not send either", () => {
         // Safari reports isComposing false on the keydown that commits a candidate; 229 is the
         // signal that still marks it as IME work.
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = new ChatPanel();
         const anyPanel = panel as any;
         anyPanel.input.value = "ni";
@@ -1920,7 +1794,7 @@ describe("ChatPanel history", () => {
     }
 
     test("does not duplicate a restored turn's journal record when it is trimmed again", () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 100 });
+        saveConfig({ contextWindow: 100 });
         const long = (text: string) => text.padEnd(200, "x");
         const conversation = conversationOf("c1", [
             userMessage(long("first question"), 1),
@@ -1942,7 +1816,7 @@ describe("ChatPanel history", () => {
     });
 
     test("archives a finished turn into the document that hosted it", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const document = createMockDocument();
         const panel = panelOn(document);
 
@@ -1962,7 +1836,7 @@ describe("ChatPanel history", () => {
     });
 
     test("archives a turn's parts in the order they streamed", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const document = createMockDocument();
         const panel = panelOn(document);
 
@@ -1985,7 +1859,7 @@ describe("ChatPanel history", () => {
     });
 
     test("keeps the paragraphs a turn had already sealed when it errors mid-way", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const document = createMockDocument();
         const panel = panelOn(document);
 
@@ -2011,7 +1885,7 @@ describe("ChatPanel history", () => {
     });
 
     test("reverts the document, the transcript and the model to before a turn", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const undoStack: IHistoryRecord[] = [];
         const document = createMockDocument({
             history: {
@@ -2051,7 +1925,7 @@ describe("ChatPanel history", () => {
     });
 
     test("reverts a turn whose mark has been evicted from a full undo stack", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         // The stack sitting at its cap: every `add` shifts the oldest record out, so `undoCount`
         // reports the same number however much a turn does. Only the top of the stack moves.
         const stack: IHistoryRecord[] = [];
@@ -2095,7 +1969,7 @@ describe("ChatPanel history", () => {
     });
 
     test("recomputes the context reading when a turn is taken back", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 1_000_000 });
+        saveConfig({ contextWindow: 1_000_000 });
         const document = createMockDocument({ history: { undoCount: () => 0, undo: () => {} } });
         agentMock.runAgent.mockImplementationOnce(async (opts: any) => {
             opts.callbacks.onUsage({
@@ -2122,7 +1996,7 @@ describe("ChatPanel history", () => {
     });
 
     test("cuts a run loose when the turn it belongs to is taken back", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = panelOn(createMockDocument());
         let callbacks: any;
         agentMock.runAgent.mockImplementationOnce(
@@ -2148,7 +2022,7 @@ describe("ChatPanel history", () => {
     });
 
     test("leaves no turn behind when a run stopped mid-reasoning fails", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const document = createMockDocument();
         const panel = panelOn(document);
         let callbacks: any;
@@ -2177,7 +2051,7 @@ describe("ChatPanel history", () => {
     });
 
     test("gives back what the message carried, images included", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const document = createMockDocument({
             history: { undoCount: () => 0, undo: () => {} },
         });
@@ -2209,7 +2083,7 @@ describe("ChatPanel history", () => {
     });
 
     test("meters how full the context is, in the send row", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m", contextWindow: 100_000 });
+        saveConfig({ contextWindow: 100_000 });
         agentMock.runAgent.mockImplementationOnce(async (opts: any) => {
             opts.callbacks.onUsage({
                 inputTokens: 1000,
@@ -2369,7 +2243,7 @@ describe("ChatPanel history", () => {
     });
 
     test("starting a new chat archives the old one and clears the transcript", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const document = createMockDocument();
         const panel = panelOn(document);
         agentMock.runAgent.mockImplementationOnce(async (opts: any) => {
@@ -2518,7 +2392,7 @@ describe("ChatPanel questions", () => {
     }
 
     test("takes the composer's place while it waits, then lands in the turn", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = panelOn(createMockDocument());
 
         const sending = startAsk(panel, { question: "how big?", options: ["6mm", "8mm"] });
@@ -2554,7 +2428,7 @@ describe("ChatPanel questions", () => {
     });
 
     test("takes a typed answer on Enter", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = panelOn(createMockDocument());
 
         const sending = startAsk(panel, { question: "how big?", options: ["6mm", "8mm"] });
@@ -2570,7 +2444,7 @@ describe("ChatPanel questions", () => {
     });
 
     test("brings the waiting dots back once the user has answered", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = panelOn(createMockDocument());
         let answered: (answer: string) => void = () => {};
         let resume: () => void = () => {};
@@ -2605,7 +2479,7 @@ describe("ChatPanel questions", () => {
     });
 
     test("stops the run from the question card itself", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = panelOn(createMockDocument());
 
         const sending = startAsk(panel, { question: "how big?" });
@@ -2622,7 +2496,7 @@ describe("ChatPanel questions", () => {
     });
 
     test("stopping the run releases a question that is still waiting", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const panel = panelOn(createMockDocument());
 
         const sending = startAsk(panel, { question: "how big?" });
@@ -2638,7 +2512,7 @@ describe("ChatPanel questions", () => {
     });
 
     test("a new chat abandons the question without leaking the late reply", async () => {
-        saveConfig({ provider: "anthropic", apiKey: "k", model: "m" });
+        saveConfig({});
         const document = createMockDocument();
         const panel = panelOn(document);
 

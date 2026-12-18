@@ -56,7 +56,7 @@ export async function readReference(options: ReadReferenceOptions): Promise<Refe
         // otherwise reject this promise and turn the gate's fail-open into a fail-closed.
         const provider = options.provider ?? createProvider(options.config);
         for await (const event of provider.streamChat({
-            model: options.config.model,
+            model: options.config.slotId,
             effort: options.config.reasoningEffort,
             system: READER_SYSTEM,
             messages: [{ role: "user", content: READER_INSTRUCTION, images: options.images }],

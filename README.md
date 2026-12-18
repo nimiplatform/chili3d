@@ -2,6 +2,11 @@
 
 An open-source, browser-based 3D CAD for AI-assisted, parametric and direct modeling.
 
+> **Nimi App Adaptation (`nimi` branch)**
+> - **Upstream:** https://github.com/xiangechen/chili3d (baseline commit `a7a176bab5706cb2376635ba7c070e37efbbd69e`)
+> - **License:** AGPL-3.0 (TypeScript/web app) and LGPL-3.0 (C++ WASM kernel), preserved strictly from upstream — see [LICENSE](./LICENSE).
+> - **Nimi Integration:** Adapted as a `managed-web` + `web` Nimi App (`io.github.nimiplatform.chili3d`, `access_mode: guest-preview`, `storage_policy: nimi-mediated-default`) using `@nimiplatform/app-shell` and `@nimiplatform/sdk`. The built-in AI CAD Copilot routes exclusively through Nimi Runtime slot `cad_assistant` (`text.generate`) with `<nimi-model-pill slot-id="cad_assistant">` and on-demand `requireNimiRuntime()` guards (no API keys or hardcoded third-party providers). CAD project storage supports isolated local Guest Drafts (`chili3d-guest`) and authenticated Nimi PC Runtime managed storage (`assets` + JSON recents index) with explicit one-time guest-draft import.
+
 <p align="center">
   <img src="./screenshots/screenshot.png" alt="Chili3D in the browser: a parametric part in the 3D viewport, with its feature list and properties panel beside it" width="100%">
 </p>

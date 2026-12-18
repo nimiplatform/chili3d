@@ -23,15 +23,7 @@ export type ShapeParamKind =
     | "enum";
 
 export type ShapeReturnKind =
-    | "solid"
-    | "edge"
-    | "wire"
-    | "face"
-    | "compound"
-    | "shell"
-    | "vertex"
-    | "shape"
-    | "shapeWithData";
+    "solid" | "edge" | "wire" | "face" | "compound" | "shell" | "vertex" | "shape" | "shapeWithData";
 
 export interface ShapeCapabilityParam {
     name: string;
@@ -81,13 +73,7 @@ export type QueryOwner =
 export type QueryFamily = "shape" | "curve" | "surface";
 
 export type QueryReturnKind =
-    | "data"
-    | "shapeType"
-    | "curveRef"
-    | "surfaceRef"
-    | "shapeRef"
-    | "refList"
-    | "mutate";
+    "data" | "shapeType" | "curveRef" | "surfaceRef" | "shapeRef" | "refList" | "mutate";
 
 export interface QueryCapability {
     method: string;

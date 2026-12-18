@@ -9,7 +9,8 @@ import { registerServiceWorker } from "./pwa";
 import { parseStartupParams } from "./startupParams";
 
 installApplicationErrorCapture();
-registerServiceWorker(__IS_PRODUCTION__);
+// Nimi forbids app-owned Service Workers so `/__nimi/*` shell injection and updates remain clean.
+registerServiceWorker(false);
 
 const loading = new Loading();
 document.body.appendChild(loading);
@@ -61,7 +62,7 @@ async function handleApplicaionBuilt(app: IApplication) {
 
 // prettier-ignore
 new AppBuilder()
-    .useIndexedDB()
+    .useNimiStorage()
     .useWasmOcc()
     .useParametric()
     .useThree()
@@ -69,5 +70,10 @@ new AppBuilder()
     .build()
     .then(handleApplicaionBuilt)
     .catch((err) => {
-        alert(err.message);
+        console.error("[Chili3D boot failed]", err);
+        loading.remove();
+        const msg = document.createElement("pre");
+        msg.id = "chili-boot-error";
+        msg.textContent = err instanceof Error ? `${err.message}\n${err.stack ?? ""}` : String(err);
+        document.body.appendChild(msg);
     });

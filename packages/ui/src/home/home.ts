@@ -4,9 +4,12 @@
 import {
     CAMERA_FLY_DURATION,
     Constants,
+    errorText,
     I18n,
     type I18nKeys,
     type IApplication,
+    type INimiManagedStorage,
+    isNimiManagedStorage,
     Localize,
     ObservableCollection,
     PubSub,
@@ -58,9 +61,17 @@ const applicationCommands = new ObservableCollection<ApplicationCommand>(
 );
 
 export class Home extends HTMLElement {
+    private unsubscribeStorage?: () => void;
+    private recentColumnEl?: HTMLElement;
+
     constructor(readonly app: IApplication) {
         super();
         this.className = style.root;
+    }
+
+    disconnectedCallback(): void {
+        this.unsubscribeStorage?.();
+        this.unsubscribeStorage = undefined;
     }
 
     private hasOpen(documentId: string) {
@@ -73,7 +84,7 @@ export class Home extends HTMLElement {
     private async getVideoData(): Promise<VideoData> {
         if (videoDataCache) return videoDataCache;
         try {
-            const response = await fetch("/videos.json");
+            const response = await fetch("./videos.json");
             videoDataCache = (await response.json()) as VideoData;
             return videoDataCache;
         } catch {
@@ -82,9 +93,13 @@ export class Home extends HTMLElement {
     }
 
     private async getDocuments() {
-        return new ObservableCollection(
-            ...(await this.app.storage.page(Constants.DBName, Constants.RecentTable, 0)),
-        );
+        try {
+            return new ObservableCollection(
+                ...(await this.app.storage.page(Constants.DBName, Constants.RecentTable, 0)),
+            );
+        } catch {
+            return new ObservableCollection<RecentDocumentDTO>();
+        }
     }
 
     async render() {
@@ -92,6 +107,19 @@ export class Home extends HTMLElement {
         const videoData = await this.getVideoData();
         this.append(this.leftSection(), this.rightSection(documents, videoData));
         this.app.mainWindow?.appendChild(this);
+
+        if (isNimiManagedStorage(this.app.storage)) {
+            this.unsubscribeStorage?.();
+            this.unsubscribeStorage = this.app.storage.subscribeStatus(() => {
+                void this.refreshRecentSection();
+            });
+        }
+    }
+
+    private async refreshRecentSection() {
+        if (!this.recentColumnEl || !this.isConnected) return;
+        const documents = await this.getDocuments();
+        this.recentColumnEl.replaceChildren(...this.buildRecentChildren(documents));
     }
 
     private leftSection() {
@@ -218,7 +246,105 @@ export class Home extends HTMLElement {
         );
     }
 
+    private buildRecentChildren(documents: ObservableCollection<RecentDocumentDTO>): (HTMLElement | string)[] {
+        const items: (HTMLElement | string)[] = [
+            div({ className: style.sectionTitle, textContent: new Localize("home.recent") }),
+        ];
+        if (isNimiManagedStorage(this.app.storage)) {
+            items.push(this.storageBar(this.app.storage));
+            const banner = this.guestImportBanner(this.app.storage);
+            if (banner) items.push(banner);
+        }
+        items.push(this.documentCollection(documents));
+        return items;
+    }
+
+    private storageBar(storage: INimiManagedStorage): HTMLElement {
+        const status = storage.getStatus();
+        const isNimi = status.mode === "nimi-pc";
+        return div(
+            { className: style.storageBar },
+            span({
+                className: isNimi ? `${style.storageLabel} ${style.storageLabelNimi}` : style.storageLabel,
+                textContent: new Localize(isNimi ? "home.storage.nimiBadge" : "home.storage.guestBadge"),
+            }),
+            ...(!isNimi
+                ? [
+                      button({
+                          className: style.storageActionButton,
+                          type: "button",
+                          textContent: new Localize("home.storage.connectButton"),
+                          onclick: () => {
+                              void storage.connectNimiStorage();
+                          },
+                      }),
+                  ]
+                : []),
+        );
+    }
+
+    private guestImportBanner(storage: INimiManagedStorage): HTMLElement | null {
+        const status = storage.getStatus();
+        if (status.mode !== "nimi-pc" || status.pendingGuestDraftCount <= 0) return null;
+        return div(
+            { className: style.guestImportBanner },
+            div({
+                className: style.guestImportTitle,
+                textContent: new Localize("home.storage.guestImportTitle"),
+            }),
+            div({
+                className: style.guestImportBody,
+                textContent: I18n.translate(
+                    "home.storage.guestImportBody{0}",
+                    String(status.pendingGuestDraftCount),
+                ),
+            }),
+            div(
+                { className: style.guestImportActions },
+                button({
+                    className: style.storageActionButton,
+                    type: "button",
+                    textContent: new Localize("home.storage.importNow"),
+                    onclick: async () => {
+                        try {
+                            const result = await storage.importGuestDraftsToNimiPC();
+                            PubSub.default.pub(
+                                "showToast",
+                                "toast.storage.imported{0}",
+                                String(result.imported),
+                            );
+                            await this.refreshRecentSection();
+                        } catch (error) {
+                            PubSub.default.pub(
+                                "displayError",
+                                I18n.translate("toast.document.saveFailed{0}", errorText(error)),
+                            );
+                        }
+                    },
+                }),
+                button({
+                    className: style.storageSecondaryButton,
+                    type: "button",
+                    textContent: new Localize("home.storage.keepSeparate"),
+                    onclick: () => {
+                        storage.dismissGuestDraftImport();
+                    },
+                }),
+                button({
+                    className: style.storageSecondaryButton,
+                    type: "button",
+                    textContent: new Localize("home.storage.discardGuest"),
+                    onclick: async () => {
+                        await storage.discardGuestDrafts();
+                        await this.refreshRecentSection();
+                    },
+                }),
+            ),
+        );
+    }
+
     private rightSection(documents: ObservableCollection<RecentDocumentDTO>, videoData: VideoData) {
+        this.recentColumnEl = div({ className: style.recentColumn }, ...this.buildRecentChildren(documents));
         return div(
             { className: style.right },
             div(
@@ -228,15 +354,7 @@ export class Home extends HTMLElement {
                     div({ className: style.welcome, textContent: new Localize("home.welcome") }),
                     div({ className: style.subtitle, textContent: new Localize("home.welcome.subtitle") }),
                 ),
-                div(
-                    { className: style.contentRow },
-                    div(
-                        { className: style.recentColumn },
-                        div({ className: style.sectionTitle, textContent: new Localize("home.recent") }),
-                        this.documentCollection(documents),
-                    ),
-                    this.videoColumn(videoData),
-                ),
+                div({ className: style.contentRow }, this.recentColumnEl, this.videoColumn(videoData)),
             ),
         );
     }

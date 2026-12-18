@@ -1056,3 +1056,64 @@
 .askAnswer {
     color: var(--foreground-muted-color);
 }
+
+.modelPillRow {
+    display: flex;
+    align-items: center;
+    padding: 4px 8px 0;
+}
+
+.starterList {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    max-width: 260px;
+    margin-top: 6px;
+}
+
+.starterChip {
+    text-align: left;
+    background: var(--control-background-color);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 6px 10px;
+    color: var(--foreground-color);
+    font-family: inherit;
+    font-size: 11px;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.starterChip:hover {
+    background: var(--hover-background-color);
+    border-color: var(--primary-color);
+}
+
+.nimiSettingsCard {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.settingsPillRow {
+    display: flex;
+    align-items: center;
+}
+
+.openCenterButton {
+    align-self: flex-start;
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--control-background-color);
+    color: var(--foreground-color);
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.openCenterButton:hover {
+    background: var(--hover-background-color);
+}

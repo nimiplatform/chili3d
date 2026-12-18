@@ -39,22 +39,29 @@ import {
     type StoredToolCall,
     writeConversations,
 } from "./history";
+import type { NimiAppScope } from "@nimiplatform/app-shell";
 import { runAgent } from "./llm/agent";
 import { splitDataUrl } from "./llm/imageData";
 import { journalEntriesFromMessages, journalFromStored, mergeJournal } from "./llm/journal";
 import { dropSupersededImages, dropSupersededThinking, dropTrailingSynthetic } from "./llm/messages";
+import { NimiProvider } from "./llm/nimi";
 import { buildSystemPrompt } from "./llm/prompt";
 import { readReference } from "./llm/referenceReader";
-import type { ChatMessage, ImagePart, TokenUsage, Tool } from "./llm/types";
+import type { ChatMessage, ImagePart, LLMProvider, TokenUsage, Tool } from "./llm/types";
+import {
+    CAD_ASSISTANT_SLOT_ID,
+    isNimiConnectionRequiredError,
+    isNimiConnectionRequiredResult,
+    openCadModelCenter,
+    requireCadRuntimeOrSync,
+    subscribeCadRuntimeLifecycle,
+} from "./nimiRuntime";
 import {
     CONTEXT_WINDOW_OPTIONS,
     currentConfig,
     DEFAULT_CONTEXT_WINDOW,
     type LLMConfig,
     loadConfig,
-    offerKeyToPasswordManager,
-    PROVIDER_PRESETS,
-    type ProviderPreset,
     REASONING_EFFORTS,
     type ReasoningEffort,
     saveConfig,
@@ -534,25 +541,16 @@ export class ChatPanel extends HTMLElement {
      * tail into whatever conversation opened next.
      */
     private turnConversation?: StoredConversation;
-    private providerSelect!: HTMLSelectElement;
-    private baseURLInput!: HTMLInputElement;
-    private modelInput!: HTMLInputElement;
     private contextWindowSelect!: HTMLSelectElement;
     private effortSelect!: HTMLSelectElement;
-    /**
-     * The preset the model and base URL fields were last set from — what a provider switch compares
-     * them against to tell the preset's own values from the user's (see `onProviderChanged`).
-     */
-    private appliedPreset?: ProviderPreset;
     /** Holds a window size outside the common tiers, so an older custom value stays visible. */
     private customWindowOption?: HTMLOptionElement;
-    private apiKeyInput!: HTMLInputElement;
-    private usernameInput!: HTMLInputElement;
     private readonly imagePreview: HTMLElement;
     private readonly pendingImages: ImagePart[] = [];
-    private configured = false;
     private sending = false;
+    private acquiringRuntime = false;
     private abortController?: AbortController;
+    private unsubscribeRuntime?: () => void;
     /** The send arrow, swapped for the stop square while a run is in flight. */
     private sendIconEl!: SVGSVGElement;
 
@@ -591,6 +589,11 @@ export class ChatPanel extends HTMLElement {
         // Subscribed once, for the panel's whole life: floating mode detaches by moving this node
         // between parents, so a connect/disconnect pair would re-subscribe on every drag.
         PubSub.default.sub("activeViewChanged", this.onActiveViewChanged);
+        this.unsubscribeRuntime = subscribeCadRuntimeLifecycle({
+            onRevokedOrDisconnected: () => {
+                if (this.sending) this.interrupt();
+            },
+        });
     }
 
     private createInput(): HTMLTextAreaElement {
@@ -703,6 +706,12 @@ export class ChatPanel extends HTMLElement {
         });
     }
 
+    private createModelPillContainer(): HTMLElement {
+        const container = div({ className: style.modelPillRow });
+        container.innerHTML = '<nimi-model-pill slot-id="cad_assistant"></nimi-model-pill>';
+        return container;
+    }
+
     private createComposer(fileInput: HTMLInputElement): HTMLElement {
         const attachButton = button(
             {
@@ -713,6 +722,7 @@ export class ChatPanel extends HTMLElement {
         );
         this.composerCard = div(
             { className: style.composerCard },
+            this.createModelPillContainer(),
             this.input,
             div({ className: style.composerBar }, attachButton, this.createContextMeter(), this.sendButton),
         );
@@ -750,18 +760,39 @@ export class ChatPanel extends HTMLElement {
     }
 
     private createEmptyState(): HTMLElement {
+        const starterKeys: I18nKeys[] = [
+            "ai.starter.phoneStand",
+            "ai.starter.enclosure",
+            "ai.starter.bracket",
+            "ai.starter.explain",
+        ];
+        const starters = div(
+            { className: style.starterList },
+            ...starterKeys.map((key) =>
+                button({
+                    className: style.starterChip,
+                    type: "button",
+                    textContent: new Localize(key),
+                    onclick: () => {
+                        this.input.value = I18n.translate(key);
+                        this.autosizeInput();
+                        void this.send();
+                    },
+                }),
+            ),
+        );
         return div(
             { className: style.emptyState },
             svg({ className: style.emptyIcon, icon: "icon-chili" }),
             div({ className: style.emptyTitle, textContent: new Localize("ai.emptyTitle") }),
             div({ className: style.emptyHint, textContent: new Localize("ai.emptyHint") }),
             div({ className: style.emptyHint, textContent: new Localize("ai.emptyExample") }),
+            starters,
             div({ className: style.emptyAsk, textContent: new Localize("ai.emptyAsk") }),
         );
     }
 
     connectedCallback(): void {
-        if (!this.configured) this.showSettings();
         this.autosizeInput();
     }
 
@@ -785,19 +816,19 @@ export class ChatPanel extends HTMLElement {
     }
 
     private loadConfig() {
-        this.configured = !!loadConfig()?.apiKey;
+        loadConfig();
         this.renderState();
     }
 
     private renderState() {
-        this.composer.style.display = this.configured ? "" : "none";
+        this.composer.style.display = "";
         this.updateEmptyState();
     }
 
     private updateEmptyState() {
         const hasMessages = this.messages.length > 0;
-        this.emptyState.style.display = this.configured && !hasMessages ? "flex" : "none";
-        this.messageList.style.display = this.configured && hasMessages ? "flex" : "none";
+        this.emptyState.style.display = !hasMessages ? "flex" : "none";
+        this.messageList.style.display = hasMessages ? "flex" : "none";
     }
 
     private buildSettingsOverlay(): HTMLElement {
@@ -811,16 +842,8 @@ export class ChatPanel extends HTMLElement {
     }
 
     private createSettingsInputs() {
-        this.providerSelect = select(
-            { className: style.field },
-            ...PROVIDER_PRESETS.map((p) => option({ value: p.id, textContent: p.label })),
-        );
-        this.baseURLInput = input({ className: style.field, placeholder: "base URL (OpenAI-compatible)" });
-        this.modelInput = input({ className: style.field, placeholder: "model" });
         this.effortSelect = select(
             { className: style.field },
-            // The empty value is the endpoint's own default, not a level: sending nothing is what
-            // keeps a relay that has never heard of the field working (see `LLMConfig`).
             option({ value: "", textContent: I18n.translate("ai.effortDefault") }),
             ...REASONING_EFFORTS.map((effort) => option({ value: effort, textContent: effort })),
         );
@@ -830,24 +853,6 @@ export class ChatPanel extends HTMLElement {
                 option({ value: String(size), textContent: formatTokens(size) }),
             ),
         );
-        // Login-form semantics let the OS/browser password manager keep the key; the
-        // app itself only holds it in memory for the session (see settings.ts).
-        this.usernameInput = input({
-            type: "text",
-            name: "username",
-            autocomplete: "username",
-            tabIndex: -1,
-            style: "display: none",
-        });
-        this.apiKeyInput = input({
-            className: style.field,
-            placeholder: "API Key",
-            type: "password",
-            name: "password",
-            autocomplete: "current-password",
-        });
-
-        this.providerSelect.onchange = () => this.onProviderChanged();
     }
 
     private settingsField(label: Localize, el: HTMLElement) {
@@ -870,6 +875,14 @@ export class ChatPanel extends HTMLElement {
     }
 
     private createSettingsForm(): HTMLElement {
+        const pillHolder = div({ className: style.settingsPillRow });
+        pillHolder.innerHTML = '<nimi-model-pill slot-id="cad_assistant"></nimi-model-pill>';
+        const openCenterButton = button({
+            className: style.openCenterButton,
+            type: "button",
+            textContent: new Localize("ai.nimi.openCenter"),
+            onclick: () => openCadModelCenter(),
+        });
         return form(
             {
                 style: "display: contents",
@@ -880,15 +893,14 @@ export class ChatPanel extends HTMLElement {
             },
             div(
                 { className: style.settingsBody },
-                this.usernameInput,
-                this.settingsField(new Localize("ai.provider"), this.providerSelect),
-                this.settingsField(new Localize("ai.baseURL"), this.baseURLInput),
-                this.settingsField(new Localize("ai.model"), this.modelInput),
+                this.settingsField(
+                    new Localize("ai.nimi.modelLabel"),
+                    div({ className: style.nimiSettingsCard }, pillHolder, openCenterButton),
+                ),
+                div({ className: style.settingsHint, textContent: new Localize("ai.nimi.managedHint") }),
                 this.settingsField(new Localize("ai.reasoningEffort"), this.effortSelect),
                 div({ className: style.settingsHint, textContent: new Localize("ai.reasoningEffortHint") }),
                 this.settingsField(new Localize("ai.contextWindow"), this.contextWindowSelect),
-                this.settingsField(new Localize("ai.apiKey"), this.apiKeyInput),
-                div({ className: style.settingsHint, textContent: new Localize("ai.apiKeyHint") }),
             ),
             this.settingsFooter(),
         );
@@ -909,42 +921,6 @@ export class ChatPanel extends HTMLElement {
                 textContent: new Localize("ai.save"),
             }),
         );
-    }
-
-    /**
-     * The provider select changed, so the preset can fill the fields the user has not made their
-     * own — a field still holding what the last preset put there is the preset's to change, and
-     * one holding anything else is theirs: the proxy address everything routes through, a model
-     * name no preset has heard of. An empty one is nobody's either — it says nothing worth keeping,
-     * and a switch is as good a moment as any to fill it. Switching provider is not a reset.
-     */
-    private onProviderChanged() {
-        const preset = PROVIDER_PRESETS.find((p) => p.id === this.providerSelect?.value);
-        if (!preset) return;
-        const previous = this.appliedPreset;
-        /** Whether the field is the preset's to write: empty, or still holding the last preset's. */
-        const unclaimed = (current: string, from?: string) =>
-            current === "" || previous === undefined || current === (from ?? "");
-        if (unclaimed(this.baseURLInput.value, previous?.baseURL)) {
-            this.baseURLInput.value = preset.baseURL ?? "";
-        }
-        if (unclaimed(this.modelInput.value, previous?.defaultModel)) {
-            this.modelInput.value = preset.defaultModel;
-        }
-        this.appliedPreset = preset;
-        if (this.usernameInput) this.usernameInput.value = preset.id;
-    }
-
-    /** Nothing saved to start from, so the preset's own values stand in — blank fields help nobody. */
-    private applyPresetDefaults() {
-        const preset = PROVIDER_PRESETS.find((p) => p.id === this.providerSelect?.value);
-        if (!preset) return;
-        this.baseURLInput.value = preset.baseURL ?? "";
-        this.modelInput.value = preset.defaultModel;
-        this.syncContextWindowValue(DEFAULT_CONTEXT_WINDOW);
-        this.effortSelect.value = "";
-        if (this.usernameInput) this.usernameInput.value = preset.id;
-        this.appliedPreset = preset;
     }
 
     /**
@@ -969,22 +945,9 @@ export class ChatPanel extends HTMLElement {
 
     private showSettings() {
         if (!this.settingsOverlay) return;
-        const saved = loadConfig();
-        if (saved && this.providerSelect && this.baseURLInput && this.modelInput && this.apiKeyInput) {
-            const preset = PROVIDER_PRESETS.find((p) => p.provider === saved.provider);
-            if (preset) this.providerSelect.value = preset.id;
-            // Which preset the shown values came from, so a switch can still tell an untouched
-            // field from one the user has made their own since.
-            this.appliedPreset = preset;
-            this.baseURLInput.value = saved.baseURL ?? "";
-            this.modelInput.value = saved.model;
-            this.syncContextWindowValue(saved.contextWindow ?? DEFAULT_CONTEXT_WINDOW);
-            this.effortSelect.value = saved.reasoningEffort ?? "";
-            this.apiKeyInput.value = saved.apiKey;
-            if (this.usernameInput) this.usernameInput.value = preset?.id ?? saved.provider;
-        } else {
-            this.applyPresetDefaults();
-        }
+        const saved = currentConfig();
+        this.syncContextWindowValue(saved.contextWindow ?? DEFAULT_CONTEXT_WINDOW);
+        this.effortSelect.value = saved.reasoningEffort ?? "";
         this.settingsOverlay.style.display = "flex";
     }
 
@@ -993,18 +956,13 @@ export class ChatPanel extends HTMLElement {
     }
 
     private async saveSettings() {
-        const preset = PROVIDER_PRESETS.find((p) => p.id === this.providerSelect?.value);
         const config: LLMConfig = {
-            provider: preset?.provider ?? "anthropic",
-            baseURL: this.baseURLInput?.value || undefined,
-            model: this.modelInput?.value ?? "",
+            provider: "nimi",
+            slotId: CAD_ASSISTANT_SLOT_ID,
             contextWindow: Number(this.contextWindowSelect?.value) || DEFAULT_CONTEXT_WINDOW,
             reasoningEffort: (this.effortSelect?.value || undefined) as ReasoningEffort | undefined,
-            apiKey: this.apiKeyInput?.value.trim() ?? "",
         };
         saveConfig(config);
-        await offerKeyToPasswordManager(preset?.id ?? config.provider, config.apiKey);
-        this.configured = config.apiKey.length > 0;
         this.renderState();
         this.hideSettings();
     }
@@ -1280,11 +1238,34 @@ export class ChatPanel extends HTMLElement {
     }
 
     private async send() {
-        if (this.sending) return;
+        if (this.sending || this.acquiringRuntime) return;
         const text = this.input.value.trim();
         if (!text) return;
-        const config = this.configuredConfig();
-        if (!config) return;
+
+        const maybeGuard = requireCadRuntimeOrSync({ feature: "AI CAD Copilot" });
+        let guard: Awaited<typeof maybeGuard>;
+        if (maybeGuard instanceof Promise) {
+            this.acquiringRuntime = true;
+            try {
+                guard = await maybeGuard;
+            } finally {
+                this.acquiringRuntime = false;
+            }
+        } else {
+            guard = maybeGuard;
+        }
+        if (!guard.ok) {
+            const blockedReason = guard.reason;
+            // When disconnected or slot unconfigured, `<nimi-shell>` slides out Nimi Center;
+            // cancel cleanly without losing user input or showing a redundant error toast.
+            if (isNimiConnectionRequiredResult(guard)) return;
+            this.appendError(blockedReason);
+            return;
+        }
+        if (this.sending) return;
+
+        const config = currentConfig();
+        const provider = new NimiProvider({ slotId: config.slotId, scope: guard.scope });
 
         this.sending = true;
         this.abortController = new AbortController();
@@ -1307,7 +1288,7 @@ export class ChatPanel extends HTMLElement {
         };
         let showFooter = false;
         try {
-            await this.runTurn(config, this.abortController.signal);
+            await this.runTurn(config, this.abortController.signal, provider, guard.scope);
             if (this.stream.raw) showFooter = true;
             else this.appendNoReply(assistantEl);
         } catch (err) {
@@ -1394,23 +1375,19 @@ export class ChatPanel extends HTMLElement {
         this.setStopMode(false);
     }
 
-    /** The config to run with, or undefined after sending the user to the settings overlay. */
-    private configuredConfig(): LLMConfig | undefined {
-        const config = currentConfig();
-        if (config.apiKey) return config;
-        this.configured = false;
-        this.renderState();
-        this.showSettings();
-        return undefined;
-    }
-
     /** Stream one answer into the placeholder, wiring the callbacks that render it live. */
-    private async runTurn(config: LLMConfig, signal: AbortSignal): Promise<void> {
+    private async runTurn(
+        config: LLMConfig,
+        signal: AbortSignal,
+        provider?: LLMProvider,
+        scope?: NimiAppScope,
+    ): Promise<void> {
         await runAgent({
             config,
+            provider,
             system: buildSystemPrompt({ journal: this.journal }),
             messages: this.messages,
-            tools: this.withReferenceGate(buildTools(), config, signal),
+            tools: this.withReferenceGate(buildTools(), config, signal, provider, scope),
             signal,
             // The endpoint has already refused the request as too long: its own count is more
             // trustworthy than the estimate above, so aim well below it and let the run retry once.
@@ -1451,7 +1428,13 @@ export class ChatPanel extends HTMLElement {
      * A reader that cannot see the image — an endpoint without vision, a cancellation — fails
      * open. Blocking the build would make the assistant unusable rather than safer.
      */
-    private withReferenceGate(tools: Tool[], config: LLMConfig, signal: AbortSignal): Tool[] {
+    private withReferenceGate(
+        tools: Tool[],
+        config: LLMConfig,
+        signal: AbortSignal,
+        provider?: LLMProvider,
+        scope?: NimiAppScope,
+    ): Tool[] {
         const state = this.referenceState;
         if (!state) return tools;
         return tools.map((tool) => {
@@ -1480,6 +1463,9 @@ export class ChatPanel extends HTMLElement {
                     this.setReferenceNotice("ai.reference.checking");
                     const reading = await readReference({
                         config,
+                        provider:
+                            provider
+                            ?? (scope ? new NimiProvider({ slotId: config.slotId, scope }) : undefined),
                         images: state.images,
                         signal: toolSignal ?? signal,
                     });
@@ -1810,8 +1796,8 @@ export class ChatPanel extends HTMLElement {
     /** Returns true when the (partial) reply should still get a footer. */
     private handleSendError(err: unknown): boolean {
         this.clearThinking();
-        if (this.abortController?.signal.aborted) {
-            // Interrupted by the user: keep whatever already streamed, drop an empty bubble.
+        if (this.abortController?.signal.aborted || isNimiConnectionRequiredError(err)) {
+            // Interrupted by the user or Nimi connection prompt: drop empty bubble without noisy error.
             if (!this.stream?.raw && this.turnParts.length === 0) {
                 this.activeAssistantEl?.remove();
                 return false;

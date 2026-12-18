@@ -459,7 +459,7 @@ async function streamTurn(provider: LLMProvider, opts: RunAgentOptions): Promise
     let usage: TokenUsage | undefined;
     const startedAt = Date.now();
     for await (const ev of provider.streamChat({
-        model: opts.config.model,
+        model: opts.config.slotId,
         effort: opts.config.reasoningEffort,
         system: opts.system,
         messages: opts.messages,

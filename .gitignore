@@ -1,6 +1,10 @@
 node_modules
 build
 dist
+dist-web
+**/.vite/
+.nimi/local/
+*.nimiapp
 coverage
 .VSCodeCounter
 .DS_Store

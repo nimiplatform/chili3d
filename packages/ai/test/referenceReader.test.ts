@@ -5,7 +5,7 @@ import { readReference } from "../src/llm/referenceReader";
 import type { ImagePart, LLMProvider, StreamEvent } from "../src/llm/types";
 import type { LLMConfig } from "../src/settings";
 
-const CONFIG: LLMConfig = { provider: "anthropic", apiKey: "k", model: "m" };
+const CONFIG: LLMConfig = { provider: "nimi", slotId: "cad_assistant" };
 const IMAGES: ImagePart[] = [{ mediaType: "image/png", data: "aGVsbG8=" }];
 
 function rejecting(err: unknown): AsyncIterable<StreamEvent> {

@@ -80,7 +80,7 @@ describe("runAgent", () => {
         ];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools,
@@ -133,7 +133,7 @@ describe("runAgent", () => {
         const messages: ChatMessage[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools,
@@ -172,7 +172,7 @@ describe("runAgent", () => {
         ];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools,
@@ -242,7 +242,7 @@ describe("runAgent", () => {
         const messages: ChatMessage[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools,
@@ -274,7 +274,7 @@ describe("runAgent", () => {
         const messages: ChatMessage[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools: [],
@@ -315,7 +315,7 @@ describe("runAgent", () => {
         const messages: ChatMessage[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools,
@@ -356,7 +356,7 @@ describe("runAgent", () => {
         const deltas: string[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools: [],
@@ -396,7 +396,7 @@ describe("runAgent", () => {
         };
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools: [],
@@ -442,7 +442,7 @@ describe("runAgent", () => {
         const deltas: string[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools,
@@ -478,7 +478,7 @@ describe("runAgent", () => {
         const deltas: string[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools: [],
@@ -533,7 +533,7 @@ describe("runAgent", () => {
         ];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools,
@@ -564,7 +564,7 @@ describe("runAgent", () => {
         const deltas: string[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools: [],
@@ -614,7 +614,7 @@ describe("runAgent", () => {
         ];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools,
@@ -647,7 +647,7 @@ describe("runAgent", () => {
         };
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools: [],
@@ -675,7 +675,7 @@ describe("runAgent", () => {
         };
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools: [],
@@ -708,7 +708,7 @@ describe("runAgent", () => {
         };
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools: [],
@@ -740,7 +740,7 @@ describe("runAgent", () => {
 
         await expect(
             runAgent({
-                config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+                config: { provider: "nimi", slotId: "cad_assistant" },
                 system: SYSTEM,
                 messages: [],
                 tools: [],
@@ -765,7 +765,7 @@ describe("runAgent", () => {
 
         await expect(
             runAgent({
-                config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+                config: { provider: "nimi", slotId: "cad_assistant" },
                 system: SYSTEM,
                 messages: [],
                 tools: [],
@@ -854,7 +854,7 @@ describe("runAgent", () => {
         const refreshed: SystemPrompt = { stable: "sys2", volatile: "condensed" };
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools: [],
@@ -895,7 +895,7 @@ describe("runAgent", () => {
         };
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools: [],
@@ -926,7 +926,7 @@ describe("runAgent", () => {
         const deltas: string[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools: [],
@@ -963,7 +963,7 @@ describe("runAgent", () => {
         const deltas: string[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools,
@@ -1008,7 +1008,7 @@ describe("runAgent", () => {
         const messages: ChatMessage[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools,
@@ -1044,7 +1044,7 @@ describe("runAgent", () => {
         const messages: ChatMessage[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools: [],
@@ -1090,7 +1090,7 @@ describe("runAgent", () => {
         ];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [{ role: "user", content: "go" }],
             tools,
@@ -1127,7 +1127,7 @@ describe("runAgent", () => {
         ];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools: [],
@@ -1175,7 +1175,7 @@ describe("runAgent", () => {
         const messages: ChatMessage[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools,
@@ -1223,7 +1223,7 @@ describe("runAgent", () => {
         const messages: ChatMessage[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools,
@@ -1269,7 +1269,7 @@ describe("runAgent", () => {
         const messages: ChatMessage[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools,
@@ -1294,7 +1294,7 @@ describe("runAgent", () => {
         const messages: ChatMessage[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools: [],
@@ -1319,7 +1319,7 @@ describe("runAgent", () => {
 
         await expect(
             runAgent({
-                config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+                config: { provider: "nimi", slotId: "cad_assistant" },
                 system: SYSTEM,
                 messages: [],
                 tools: [],
@@ -1361,7 +1361,7 @@ describe("runAgent", () => {
         ];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages: [],
             tools,
@@ -1408,7 +1408,7 @@ describe("runAgent", () => {
         const messages: ChatMessage[] = [];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools,
@@ -1462,7 +1462,7 @@ describe("runAgent", () => {
         ];
 
         await runAgent({
-            config: { provider: "anthropic", apiKey: "k", model: "claude-opus-5" },
+            config: { provider: "nimi", slotId: "cad_assistant" },
             system: SYSTEM,
             messages,
             tools,

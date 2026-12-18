@@ -1,7 +1,7 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { cp, mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,10 +26,11 @@ function parseArgs() {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
+const rspackBin = path.join(rootDir, "node_modules", "@rspack", "cli", "bin", "rspack.js");
 const cliOpts = parseArgs();
 
 const pluginsBase = cliOpts.input || path.join(rootDir, "plugins");
-const targetBase = cliOpts.output || path.join(rootDir, "dist", "plugins");
+const targetBase = cliOpts.output || path.join(rootDir, "dist", "renderer", "plugins");
 
 const PLUGINS = [
     { name: "macro", dir: path.join(pluginsBase, "macro") },
@@ -65,31 +66,29 @@ async function main() {
     for (const plugin of PLUGINS) {
         console.log(`[build-plugins] Building plugin: ${plugin.name}`);
 
-        // 1. Run rspack build inside the plugin directory
         try {
-            execSync("npx rspack build", {
+            execFileSync(process.execPath, [rspackBin, "build"], {
                 cwd: plugin.dir,
                 stdio: "inherit",
                 env: { ...process.env, NODE_ENV: process.env.NODE_ENV || "production" },
             });
-        } catch (err) {
-            console.error(`[build-plugins] ❌ Build failed for ${plugin.name}`);
+        } catch {
+            console.error(`[build-plugins] Build failed for ${plugin.name}`);
             process.exit(1);
         }
 
-        // 2. Copy build output to root dist/plugins/<plugin-name>/
         const pluginDist = path.join(plugin.dir, "dist");
         const manifest = path.join(plugin.dir, "manifest.json");
         const icons = path.join(plugin.dir, "icons");
         const targetDir = path.join(targetBase, plugin.name);
-        console.log(`[build-plugins] Copying ${plugin.dir} → ${targetDir}`);
+        console.log(`[build-plugins] Copying ${plugin.dir} -> ${targetDir}`);
         try {
             await copyDir(pluginDist, path.join(targetDir, "dist"));
             await copyDir(icons, path.join(targetDir, "icons"));
             await cp(manifest, path.join(targetDir, "manifest.json"));
-            console.log(`[build-plugins] ✅ ${plugin.name} built and copied\n`);
+            console.log(`[build-plugins] ${plugin.name} built and copied\n`);
         } catch (err) {
-            console.error(`[build-plugins] ❌ Failed to copy output for ${plugin.name}: ${err.message}`);
+            console.error(`[build-plugins] Failed to copy output for ${plugin.name}: ${err.message}`);
             process.exit(1);
         }
     }

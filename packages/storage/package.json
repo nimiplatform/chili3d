@@ -5,5 +5,9 @@
     "main": "src/index.ts",
     "devDependencies": {
         "@chili3d/core": "*"
+    },
+    "dependencies": {
+        "@nimiplatform/app-shell": "^0.26.0",
+        "@nimiplatform/sdk": "^0.26.0"
     }
 }
