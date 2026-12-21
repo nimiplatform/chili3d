@@ -1,8 +1,8 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import type { NimiAppScope, NimiShellElement, NimiShellSlotState } from "@nimiplatform/app-shell";
 import { createMockDocument, mockLocalStorage } from "@chili3d/core/test-utils";
+import type { NimiAppScope, NimiShellElement, NimiShellSlotState } from "@nimiplatform/app-shell";
 import { rs } from "@rstest/core";
 import { ChatPanel } from "../src/chatPanel";
 import {
@@ -78,9 +78,19 @@ describe("ChatPanel Nimi integration", () => {
                 createFakeShell({
                     slotId: CAD_ASSISTANT_SLOT_ID,
                     posture: "cloud-configured",
+                    ready: true,
                 } as unknown as NimiShellSlotState),
             ),
         ).toBe(true);
+        expect(
+            isCadSlotReady(
+                createFakeShell({
+                    slotId: CAD_ASSISTANT_SLOT_ID,
+                    posture: "cloud-configured",
+                    ready: false,
+                } as unknown as NimiShellSlotState),
+            ),
+        ).toBe(false);
         expect(
             isCadSlotReady(
                 createFakeShell({
@@ -248,9 +258,9 @@ describe("ChatPanel Nimi integration", () => {
         settingsBtn?.click();
 
         expect(panel.querySelector("input[type='password']")).toBeNull();
-        expect(panel.querySelectorAll('nimi-model-pill[slot-id="cad_assistant"]').length).toBeGreaterThanOrEqual(
-            1,
-        );
+        expect(
+            panel.querySelectorAll('nimi-model-pill[slot-id="cad_assistant"]').length,
+        ).toBeGreaterThanOrEqual(1);
         expect(
             Array.from(panel.querySelectorAll("button")).find((btn) =>
                 btn.textContent?.includes("Nimi Center"),
