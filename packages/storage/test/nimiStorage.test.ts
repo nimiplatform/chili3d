@@ -2,7 +2,7 @@
 // See LICENSE file in the project root for full license information.
 
 import { Constants, type IStorage } from "@chili3d/core";
-import type { NimiAppScope, NimiShellElement } from "@nimiplatform/app-shell";
+import type { NimiAppScope, NimiAppSessionSnapshot, NimiShellElement } from "@nimiplatform/app-shell";
 import { isNimiStorageNotFoundError } from "@nimiplatform/sdk/app";
 import { rs } from "@rstest/core";
 import {
@@ -57,7 +57,44 @@ function createBridgeNotFoundError(): Error & { code: string } {
     return err;
 }
 
-function createMockRuntimeScope(viewKey = "view-a") {
+function createSnapshot(
+    overrides?: Partial<NimiAppSessionSnapshot>,
+): NimiAppSessionSnapshot {
+    return Object.freeze({
+        identity: { status: "checking" as const },
+        runtime: { status: "disconnected" as const },
+        busy: "none" as const,
+        issue: null,
+        pendingRevocation: false,
+        revoked: false,
+        view: null,
+        webView: null,
+        ...overrides,
+    });
+}
+
+function createFakeShellWithSnapshot(initialSnapshot: NimiAppSessionSnapshot): NimiShellElement & {
+    setSnapshot: (next: NimiAppSessionSnapshot) => void;
+} {
+    let current = initialSnapshot;
+    const target = new EventTarget();
+    Object.defineProperty(target, "snapshot", {
+        get: () => current,
+        configurable: true,
+    });
+    Object.defineProperty(target, "scope", {
+        get: () => current.view?.scope ?? null,
+        configurable: true,
+    });
+    return Object.assign(target, {
+        ready: true,
+        setSnapshot(next: NimiAppSessionSnapshot) {
+            current = next;
+        },
+    }) as unknown as NimiShellElement & { setSnapshot: (next: NimiAppSessionSnapshot) => void };
+}
+
+function createMockRuntimeScope(viewKey = "connection-1") {
     const jsonStore = new Map<string, unknown>();
     const assetStore = new Map<string, Uint8Array>();
     const writeJsonSpy = rs.fn(async (relativePath: string, value: unknown) => {
@@ -170,6 +207,7 @@ describe("NimiHybridStorage", () => {
             true,
         );
         expect(isExplicitScopeClear({ scope: null, reason: "manual-disconnect" })).toBe(true);
+        expect(isExplicitScopeClear({ scope: null, reason: "session-changed" })).toBe(true);
     });
 
     test("normalizes JSON payloads stripping undefined optional properties and serializing Dates", () => {
@@ -245,7 +283,7 @@ describe("NimiHybridStorage", () => {
             getShell: () => null,
             autoAttachShell: false,
         });
-        storage.applyScope(scope);
+        storage.applyScope(scope, "view-a");
 
         // Fresh Nimi PC partition throws BridgeError('not-found') -> returns empty/undefined cleanly.
         expect(await storage.page(Constants.DBName, Constants.RecentTable, 0)).toEqual([]);
@@ -309,10 +347,20 @@ describe("NimiHybridStorage", () => {
             date: 1000,
         });
 
-        const accountA = createMockRuntimeScope("view-account-a");
-        const fakeShell = Object.assign(new EventTarget(), {
-            scope: accountA.scope,
-        }) as unknown as NimiShellElement;
+        const accountA = createMockRuntimeScope("connection-1");
+        const fakeShell = createFakeShellWithSnapshot(
+            createSnapshot({
+                identity: {
+                    status: "signed-in",
+                    user: { displayName: "Alice", accountId: "acct-a" },
+                    viewKey: "identity-1",
+                    signal: new AbortController().signal,
+                },
+                runtime: { status: "connected", scope: accountA.scope },
+                view: { viewKey: "view-account-a", scope: accountA.scope },
+                webView: { viewKey: "view-account-a", scope: accountA.scope },
+            }),
+        );
 
         const storage = new NimiHybridStorage({
             guestStorage: guest,
@@ -377,12 +425,22 @@ describe("NimiHybridStorage", () => {
             date: 1000,
         });
 
-        const accountA = createMockRuntimeScope("view-account-a");
-        const accountB = createMockRuntimeScope("view-account-b");
+        const accountA = createMockRuntimeScope("connection-a-1");
+        const accountB = createMockRuntimeScope("connection-b-1");
 
-        const fakeShell = Object.assign(new EventTarget(), {
-            scope: accountA.scope,
-        }) as unknown as NimiShellElement;
+        const fakeShell = createFakeShellWithSnapshot(
+            createSnapshot({
+                identity: {
+                    status: "signed-in",
+                    user: { displayName: "Alice", accountId: "acct-a" },
+                    viewKey: "identity-a",
+                    signal: new AbortController().signal,
+                },
+                runtime: { status: "connected", scope: accountA.scope },
+                view: { viewKey: "view-account-a", scope: accountA.scope },
+                webView: { viewKey: "view-account-a", scope: accountA.scope },
+            }),
+        );
 
         const storage = new NimiHybridStorage({
             guestStorage: guest,
@@ -397,6 +455,19 @@ describe("NimiHybridStorage", () => {
         expect((await storage.page(Constants.DBName, Constants.RecentTable, 0))[0]?.id).toBe("doc-a");
 
         // Switch to account B -> account A's cached recents MUST NOT appear!
+        fakeShell.setSnapshot(
+            createSnapshot({
+                identity: {
+                    status: "signed-in",
+                    user: { displayName: "Bob", accountId: "acct-b" },
+                    viewKey: "identity-b",
+                    signal: new AbortController().signal,
+                },
+                runtime: { status: "connected", scope: accountB.scope },
+                view: { viewKey: "view-account-b", scope: accountB.scope },
+                webView: { viewKey: "view-account-b", scope: accountB.scope },
+            }),
+        );
         fakeShell.dispatchEvent(
             new CustomEvent("nimi:scope-change", {
                 detail: {
@@ -410,6 +481,14 @@ describe("NimiHybridStorage", () => {
         expect(await storage.page(Constants.DBName, Constants.RecentTable, 0)).toEqual([]);
 
         // Explicit sign-out -> clears private Nimi PC cache and restores local guest partition untouched.
+        fakeShell.setSnapshot(
+            createSnapshot({
+                identity: { status: "signed-out" },
+                runtime: { status: "disconnected", reason: "signed-out" },
+                view: null,
+                webView: null,
+            }),
+        );
         fakeShell.dispatchEvent(
             new CustomEvent("nimi:scope-change", {
                 detail: {
@@ -425,6 +504,19 @@ describe("NimiHybridStorage", () => {
         expect(localRecents.map((item) => item.id)).toEqual(["local-1"]);
 
         // Reconnect and revoke -> drops private Nimi PC cache immediately.
+        fakeShell.setSnapshot(
+            createSnapshot({
+                identity: {
+                    status: "signed-in",
+                    user: { displayName: "Alice", accountId: "acct-a" },
+                    viewKey: "identity-a",
+                    signal: new AbortController().signal,
+                },
+                runtime: { status: "connected", scope: accountA.scope },
+                view: { viewKey: "view-account-a", scope: accountA.scope },
+                webView: { viewKey: "view-account-a", scope: accountA.scope },
+            }),
+        );
         fakeShell.dispatchEvent(
             new CustomEvent("nimi:scope-change", {
                 detail: {
@@ -437,10 +529,174 @@ describe("NimiHybridStorage", () => {
         );
         expect((await storage.page(Constants.DBName, Constants.RecentTable, 0))[0]?.id).toBe("doc-a");
 
+        fakeShell.setSnapshot(
+            createSnapshot({
+                identity: { status: "signed-out" },
+                runtime: { status: "unavailable" },
+                revoked: true,
+                view: null,
+                webView: null,
+            }),
+        );
         fakeShell.dispatchEvent(new CustomEvent("nimi:revoked", { detail: { reasonCode: "REVOKED" } }));
         expect(storage.getStatus()).toEqual({ mode: "guest", viewKey: null });
         expect((await storage.page(Constants.DBName, Constants.RecentTable, 0)).map((item) => item.id)).toEqual(
             ["local-1"],
         );
+    });
+
+    test("uses stable snapshot.view.viewKey (never ephemeral scope.viewKey) and preserves recents/thumbnails across same-view reconnect", async () => {
+        const guest = createMemoryStorage();
+        const conn1 = createMockRuntimeScope("connection-1");
+        const identitySignal = new AbortController().signal;
+        const stableViewKey = "view-stable-alice";
+
+        const fakeShell = createFakeShellWithSnapshot(
+            createSnapshot({
+                identity: {
+                    status: "signed-in",
+                    user: { displayName: "Alice", accountId: "acct-alice" },
+                    viewKey: "identity-1",
+                    signal: identitySignal,
+                },
+                runtime: { status: "connected", scope: conn1.scope },
+                view: { viewKey: stableViewKey, scope: conn1.scope },
+                webView: { viewKey: stableViewKey, scope: conn1.scope },
+            }),
+        );
+
+        const storage = new NimiHybridStorage({
+            guestStorage: guest,
+            getShell: () => fakeShell,
+        });
+
+        // Must bind stable viewKey, NOT ephemeral connection-1
+        expect(storage.getStatus()).toEqual({ mode: "nimi-pc", viewKey: stableViewKey });
+
+        await storage.put(Constants.DBName, Constants.RecentTable, "cad-1", {
+            id: "cad-1",
+            name: "Gear Housing",
+            date: 9000,
+            image: "data:image/png;base64,GEAR",
+        });
+
+        // Transient disconnect on the same stable view
+        conn1.controller.abort();
+        const transientSnap = createSnapshot({
+            identity: {
+                status: "signed-in",
+                user: { displayName: "Alice", accountId: "acct-alice" },
+                viewKey: "identity-1",
+                signal: identitySignal,
+            },
+            runtime: { status: "disconnected" },
+            view: { viewKey: stableViewKey, scope: null },
+            webView: { viewKey: stableViewKey, scope: null },
+        });
+        fakeShell.setSnapshot(transientSnap);
+        fakeShell.dispatchEvent(
+            new CustomEvent("nimi:scope-change", {
+                detail: {
+                    scope: null,
+                    viewKey: stableViewKey,
+                    retained: true,
+                    reason: "transient-disconnect",
+                },
+            }),
+        );
+        fakeShell.dispatchEvent(
+            new CustomEvent("nimi:state-change", {
+                detail: { snapshot: transientSnap },
+            }),
+        );
+
+        // Reconnect SAME view with a NEW ephemeral connection-2
+        const conn2 = createMockRuntimeScope("connection-2");
+        const reconnectedSnap = createSnapshot({
+            identity: {
+                status: "signed-in",
+                user: { displayName: "Alice", accountId: "acct-alice" },
+                viewKey: "identity-1",
+                signal: identitySignal,
+            },
+            runtime: { status: "connected", scope: conn2.scope },
+            view: { viewKey: stableViewKey, scope: conn2.scope },
+            webView: { viewKey: stableViewKey, scope: conn2.scope },
+        });
+        fakeShell.setSnapshot(reconnectedSnap);
+        fakeShell.dispatchEvent(
+            new CustomEvent("nimi:scope-change", {
+                detail: {
+                    scope: conn2.scope,
+                    viewKey: stableViewKey,
+                    retained: true,
+                    reason: "connected",
+                },
+            }),
+        );
+
+        expect(storage.getStatus()).toEqual({ mode: "nimi-pc", viewKey: stableViewKey });
+
+        // Immediately drop transiently again BEFORE any readJson completes:
+        // cached recents + thumbnails must NOT have been wiped on same-view reconnect!
+        conn2.controller.abort();
+        fakeShell.setSnapshot(transientSnap);
+        fakeShell.dispatchEvent(
+            new CustomEvent("nimi:scope-change", {
+                detail: {
+                    scope: null,
+                    viewKey: stableViewKey,
+                    retained: true,
+                    reason: "transient-disconnect",
+                },
+            }),
+        );
+
+        expect(await storage.page(Constants.DBName, Constants.RecentTable, 0)).toEqual([
+            {
+                id: "cad-1",
+                name: "Gear Housing",
+                date: 9000,
+                image: "data:image/png;base64,GEAR",
+            },
+        ]);
+    });
+
+    test("clears immediately on late-mount snapshot.revoked === true and fails closed without stable viewKey", async () => {
+        const guest = createMemoryStorage();
+        const conn1 = createMockRuntimeScope("connection-1");
+        const storage = new NimiHybridStorage({
+            guestStorage: guest,
+            getShell: () => null,
+            autoAttachShell: false,
+        });
+
+        // Calling applyScope without a stable viewKey and without shell snapshot fails closed
+        storage.applyScope(conn1.scope);
+        expect(storage.getStatus()).toEqual({ mode: "guest", viewKey: null });
+
+        // Bind with explicit stable viewKey, populate cache, then attach a shell already in revoked state
+        storage.applyScope(conn1.scope, "view-alice");
+        await storage.put(Constants.DBName, Constants.RecentTable, "secret-1", {
+            id: "secret-1",
+            name: "Private CAD",
+            date: 42,
+            image: "data:image/png;base64,PRIV",
+        });
+        expect(storage.getStatus()).toEqual({ mode: "nimi-pc", viewKey: "view-alice" });
+
+        const revokedShell = createFakeShellWithSnapshot(
+            createSnapshot({
+                identity: { status: "signed-out" },
+                runtime: { status: "unavailable" },
+                revoked: true,
+                view: null,
+                webView: null,
+            }),
+        );
+        storage.attachShell(revokedShell);
+
+        expect(storage.getStatus()).toEqual({ mode: "guest", viewKey: null });
+        expect(await storage.page(Constants.DBName, Constants.RecentTable, 0)).toEqual([]);
     });
 });

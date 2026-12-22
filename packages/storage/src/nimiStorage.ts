@@ -13,6 +13,7 @@ import {
     getNimiShell,
     isNimiConnectionRequiredResult,
     type NimiAppScope,
+    type NimiAppSessionSnapshot,
     type NimiRequireRuntimeOptions,
     type NimiRequireRuntimeResult,
     type NimiScopeChangeReason,
@@ -93,6 +94,7 @@ export function isExplicitScopeClear(detail?: NimiScopeChangeDetail | null): boo
         detail.reason === "signed-out"
         || detail.reason === "revoked"
         || detail.reason === "manual-disconnect"
+        || detail.reason === "session-changed"
     );
 }
 
@@ -188,6 +190,7 @@ export class NimiHybridStorage implements INimiManagedStorage {
     private activeScope: NimiAppScope | null = null;
     private activeViewKey: string | null = null;
     private recentsCache: StoredRecentRecord[] | null = null;
+    private recentsCacheScope: NimiAppScope | null = null;
     private readonly thumbnailCache = new Map<string, string>();
     private readonly listeners = new Set<(status: NimiStorageStatusSnapshot) => void>();
     private attachedShell: NimiShellElement | null = null;
@@ -250,11 +253,13 @@ export class NimiHybridStorage implements INimiManagedStorage {
         if (this.attachedShell === shell) return;
         this.detachShell();
         this.attachedShell = shell;
+        shell.addEventListener("nimi:ready", this.handleSnapshotEvent);
+        shell.addEventListener("nimi:state-change", this.handleSnapshotEvent);
         shell.addEventListener("nimi:scope-change", this.handleScopeChangeEvent);
         shell.addEventListener("nimi:revoked", this.handleRevokedEvent);
         shell.addEventListener("nimi:disconnected", this.handleDisconnectedEvent);
-        if (shell.scope && !shell.scope.signal.aborted) {
-            this.applyScope(shell.scope);
+        if (shell.snapshot) {
+            this.reconcileSnapshot(shell.snapshot);
         }
     }
 
@@ -266,22 +271,107 @@ export class NimiHybridStorage implements INimiManagedStorage {
 
     private detachShell(): void {
         if (!this.attachedShell) return;
+        this.attachedShell.removeEventListener("nimi:ready", this.handleSnapshotEvent);
+        this.attachedShell.removeEventListener("nimi:state-change", this.handleSnapshotEvent);
         this.attachedShell.removeEventListener("nimi:scope-change", this.handleScopeChangeEvent);
         this.attachedShell.removeEventListener("nimi:revoked", this.handleRevokedEvent);
         this.attachedShell.removeEventListener("nimi:disconnected", this.handleDisconnectedEvent);
         this.attachedShell = null;
     }
 
+    private resolveStableViewKey(
+        shell: NimiShellElement | null,
+        scope: NimiAppScope,
+        explicitViewKey?: string | null,
+    ): string | null {
+        const snapshot = shell?.snapshot;
+        if (snapshot?.revoked) {
+            return null;
+        }
+        const snapshotView = snapshot?.view ?? null;
+        if (snapshotView && snapshotView.scope === scope) {
+            return snapshotView.viewKey;
+        }
+        if (typeof explicitViewKey === "string" && explicitViewKey.trim().length > 0) {
+            return explicitViewKey.trim();
+        }
+        if (snapshotView) {
+            return snapshotView.viewKey;
+        }
+        return null;
+    }
+
+    private reconcileSnapshot(snapshot: NimiAppSessionSnapshot): void {
+        if (snapshot.revoked) {
+            this.clearAuthenticatedAndNotify();
+            return;
+        }
+        const view = snapshot.view ?? null;
+        if (view?.scope && !view.scope.signal.aborted) {
+            if (this.activeScope !== view.scope || this.activeViewKey !== view.viewKey) {
+                this.applyScope(view.scope, view.viewKey);
+            }
+            return;
+        }
+
+        const isExplicitClear =
+            snapshot.identity.status === "signed-out"
+            || (snapshot.runtime.status === "disconnected"
+                && snapshot.runtime.reason === "manual-disconnect");
+        if (isExplicitClear) {
+            this.clearAuthenticatedAndNotify();
+            return;
+        }
+
+        if (view !== null) {
+            if (this.activeViewKey !== null && this.activeViewKey !== view.viewKey) {
+                this.clearAuthenticatedState();
+            }
+            this.detachScopeTransiently(view.viewKey);
+            return;
+        }
+
+        // `view === null` without revocation: do not treat as revocation, only clear stale
+        // authenticated cache if an authenticated session was previously bound.
+        if (this.activeScope !== null || this.activeViewKey !== null) {
+            this.clearAuthenticatedAndNotify();
+        }
+    }
+
+    private readonly handleSnapshotEvent = (ev: Event) => {
+        const detail = (ev as CustomEvent<{ readonly snapshot?: NimiAppSessionSnapshot }>).detail;
+        const snapshot = detail?.snapshot ?? this.attachedShell?.snapshot;
+        if (snapshot) {
+            this.reconcileSnapshot(snapshot);
+        }
+    };
+
     private readonly handleScopeChangeEvent = (ev: Event) => {
         const detail = (ev as CustomEvent<NimiScopeChangeDetail>).detail;
+        if (this.attachedShell?.snapshot?.revoked || detail?.reason === "revoked") {
+            this.clearAuthenticatedAndNotify();
+            return;
+        }
         if (detail?.scope) {
-            this.applyScope(detail.scope);
+            const stableViewKey = this.resolveStableViewKey(
+                this.attachedShell,
+                detail.scope,
+                detail.viewKey,
+            );
+            this.applyScope(detail.scope, stableViewKey);
             return;
         }
         if (isExplicitScopeClear(detail)) {
             this.clearAuthenticatedAndNotify();
         } else {
-            this.detachScopeTransiently(detail?.viewKey ?? undefined);
+            const retainedKey =
+                detail && "viewKey" in detail
+                    ? (detail.viewKey ?? null)
+                    : (this.attachedShell?.snapshot?.view?.viewKey ?? null);
+            if (this.activeViewKey !== null && retainedKey !== null && this.activeViewKey !== retainedKey) {
+                this.clearAuthenticatedState();
+            }
+            this.detachScopeTransiently(retainedKey);
         }
     };
 
@@ -297,26 +387,38 @@ export class NimiHybridStorage implements INimiManagedStorage {
         if (explicitClear) {
             this.clearAuthenticatedAndNotify();
         } else {
-            this.detachScopeTransiently();
+            this.detachScopeTransiently(this.attachedShell?.snapshot?.view?.viewKey ?? undefined);
         }
     };
 
-    applyScope(scope: NimiAppScope | null): void {
+    applyScope(scope: NimiAppScope | null, stableViewKey?: string | null): void {
         const nextValid = scope && !scope.signal.aborted ? scope : null;
         if (!nextValid) {
             this.clearAuthenticatedAndNotify();
             return;
         }
 
+        const resolvedViewKey = this.resolveStableViewKey(
+            this.attachedShell ?? this.getShellFn(),
+            nextValid,
+            stableViewKey,
+        );
+        if (!resolvedViewKey) {
+            this.clearAuthenticatedAndNotify();
+            return;
+        }
+
         const previousViewKey = this.activeViewKey;
-        const switchedAccount = previousViewKey !== null && previousViewKey !== nextValid.viewKey;
-        if (switchedAccount || this.activeScope !== nextValid) {
-            // Clear any cached private metadata from a prior account or stale scope before fresh read.
+        const switchedAccount = previousViewKey !== null && previousViewKey !== resolvedViewKey;
+        if (switchedAccount) {
+            // Clear cached private metadata immediately when switching to a different stable viewKey.
+            // Preserve recents/thumbnails across same-view transient disconnect + reconnect!
             this.recentsCache = null;
+            this.recentsCacheScope = null;
             this.thumbnailCache.clear();
         }
         this.activeScope = nextValid;
-        this.activeViewKey = nextValid.viewKey;
+        this.activeViewKey = resolvedViewKey;
         nextValid.signal.addEventListener(
             "abort",
             () => {
@@ -343,7 +445,8 @@ export class NimiHybridStorage implements INimiManagedStorage {
         const changed =
             this.activeScope !== null
             || this.activeViewKey !== null
-            || this.recentsCache !== null;
+            || this.recentsCache !== null
+            || this.thumbnailCache.size > 0;
         this.clearAuthenticatedState();
         if (changed) this.emitStatus();
     }
@@ -352,6 +455,7 @@ export class NimiHybridStorage implements INimiManagedStorage {
         this.activeScope = null;
         this.activeViewKey = null;
         this.recentsCache = null;
+        this.recentsCacheScope = null;
         this.thumbnailCache.clear();
     }
 
@@ -364,7 +468,14 @@ export class NimiHybridStorage implements INimiManagedStorage {
             if (isNimiConnectionRequiredResult(result)) return false;
             return false;
         }
-        this.applyScope(result.scope);
+        const stableViewKey = this.resolveStableViewKey(
+            this.attachedShell ?? this.getShellFn(),
+            result.scope,
+        );
+        if (!stableViewKey) {
+            return false;
+        }
+        this.applyScope(result.scope, stableViewKey);
         return true;
     }
 
@@ -463,7 +574,7 @@ export class NimiHybridStorage implements INimiManagedStorage {
                 thumbnailPath = thumbnailAssetPath(id);
                 const thumbBytes = new TextEncoder().encode(dto.image);
                 await writeAssetBytes(scope, thumbnailPath, thumbBytes, "text/plain");
-                if (this.activeScope === scope) {
+                if (this.activeScope === scope && !scope.signal.aborted) {
                     this.thumbnailCache.set(id, dto.image);
                 }
             }
@@ -507,7 +618,9 @@ export class NimiHybridStorage implements INimiManagedStorage {
             const current = await this.readRecentsIndex(scope);
             const next = current.filter((item) => item.id !== id);
             await this.writeRecentsIndex(scope, next);
-            this.thumbnailCache.delete(id);
+            if (this.activeScope === scope && !scope.signal.aborted) {
+                this.thumbnailCache.delete(id);
+            }
             try {
                 await scope.client.storage.assets.remove(thumbnailAssetPath(id));
             } catch (error) {
@@ -559,20 +672,26 @@ export class NimiHybridStorage implements INimiManagedStorage {
     }
 
     private async readRecentsIndex(scope: NimiAppScope): Promise<StoredRecentRecord[]> {
-        if (this.recentsCache !== null && this.activeScope === scope) {
+        if (
+            this.recentsCache !== null
+            && this.recentsCacheScope === scope
+            && this.activeScope === scope
+        ) {
             return [...this.recentsCache];
         }
         try {
             const doc = await scope.client.storage.readJson(NIMI_RECENTS_JSON_PATH);
             const items = parseRecentsIndex(doc.value);
-            if (this.activeScope === scope) {
+            if (this.activeScope === scope && !scope.signal.aborted) {
                 this.recentsCache = items;
+                this.recentsCacheScope = scope;
             }
             return [...items];
         } catch (error) {
             if (isNimiStorageNotFoundError(error)) {
-                if (this.activeScope === scope) {
+                if (this.activeScope === scope && !scope.signal.aborted) {
                     this.recentsCache = [];
+                    this.recentsCacheScope = scope;
                 }
                 return [];
             }
@@ -586,8 +705,9 @@ export class NimiHybridStorage implements INimiManagedStorage {
             items,
         };
         await scope.client.storage.writeJson(NIMI_RECENTS_JSON_PATH, normalizeJsonPayload(payload));
-        if (this.activeScope === scope) {
+        if (this.activeScope === scope && !scope.signal.aborted) {
             this.recentsCache = [...items];
+            this.recentsCacheScope = scope;
         }
     }
 
@@ -600,7 +720,7 @@ export class NimiHybridStorage implements INimiManagedStorage {
             try {
                 const bytes = await readAssetBytes(scope, record.thumbnailPath);
                 image = new TextDecoder().decode(bytes);
-                if (this.activeScope === scope) {
+                if (this.activeScope === scope && !scope.signal.aborted) {
                     this.thumbnailCache.set(record.id, image);
                 }
             } catch (error) {
@@ -613,7 +733,7 @@ export class NimiHybridStorage implements INimiManagedStorage {
             id: record.id,
             name: record.name,
             date: record.date,
-            image: image ?? "",
+            image: image ?? (this.activeScope === scope ? (this.thumbnailCache.get(record.id) ?? "") : ""),
         };
     }
 }
