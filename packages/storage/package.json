@@ -7,7 +7,7 @@
         "@chili3d/core": "*"
     },
     "dependencies": {
-        "@nimiplatform/app-shell": "^0.27.0",
-        "@nimiplatform/sdk": "^0.27.0"
+        "@nimiplatform/app-shell": "^0.28.0",
+        "@nimiplatform/sdk": "^0.27.1"
     }
 }

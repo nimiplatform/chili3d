@@ -61,14 +61,14 @@
     "ts-checker-rspack-plugin": "^1.8.0",
     "typescript": "^7.0.2",
     "typescript-plugin-css-modules": "^5.3.0",
-    "@nimiplatform/app-tools": "^0.18.0",
+    "@nimiplatform/app-tools": "^0.18.1",
     "@nimiplatform/nimi-coding": "^0.7.1"
   },
   "dependencies": {
     "@types/jszip": "^3.4.1",
     "jszip": "^3.10.2",
-    "@nimiplatform/sdk": "^0.27.0",
-    "@nimiplatform/app-shell": "^0.27.0"
+    "@nimiplatform/sdk": "^0.27.1",
+    "@nimiplatform/app-shell": "^0.28.0"
   },
   "private": true,
   "packageManager": "pnpm@10.34.9"
