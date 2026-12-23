@@ -201,7 +201,11 @@ importers:
 
   plugins/helloworld-ts: {}
 
-  plugins/macro: {}
+  plugins/macro:
+    dependencies:
+      ace-builds:
+        specifier: 1.44.0
+        version: 1.44.0
 
   plugins/visual-programming:
     dependencies:
@@ -1023,6 +1027,9 @@ packages:
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [win32]
+
+  ace-builds@1.44.0:
+    resolution: {integrity: sha512-PFNMSYqFdEUkul2Ntud0HvA09AgY+F1ag0UYdpMH60wNI/qOA8cB8tlTgoALMEwIdUPJK2CjrIQ7OnbiSS/ugQ==}
 
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
@@ -2250,6 +2257,8 @@ snapshots:
 
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
+
+  ace-builds@1.44.0: {}
 
   assertion-error@2.0.1: {}
 
