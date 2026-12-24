@@ -31,4 +31,4 @@ All AI model routing, local/cloud provider choices, and credentials are owned by
 
 - Adapted repository: https://github.com/nimiplatform/chili3d
 - Upstream project (AGPL-3.0): https://github.com/xiangechen/chili3d
-- Issue tracker and support: https://github.com/nimiplatform/chili3d/issues
+- Issue tracker and support: [Nimi Issues](https://github.com/nimiplatform/nimi/issues)

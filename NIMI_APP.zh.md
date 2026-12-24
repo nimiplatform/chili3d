@@ -31,4 +31,4 @@ Chili3D 是一款面向 Nimi Desktop 与 Hosted Web 的浏览器原生参数化 
 
 - 适配仓库：https://github.com/nimiplatform/chili3d
 - 上游项目（AGPL-3.0）：https://github.com/xiangechen/chili3d
-- 问题反馈与支持：https://github.com/nimiplatform/chili3d/issues
+- 问题反馈与支持：[Nimi Issues](https://github.com/nimiplatform/nimi/issues)
